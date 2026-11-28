@@ -269,6 +269,24 @@ prints the same plus the PID → session mapping, `claude-status-ctl selftest` r
 installed hook against an isolated store, and `claude-status-ctl report` produces a sanitized
 Markdown report for bug reports.
 
+### Dashboard sizing
+
+The menu bar panel is a SwiftUI `MenuBarExtra` window, which takes the height its content
+asks for. The session list therefore has no fixed height: `DashboardView` measures the rows'
+natural height and the height of everything else (header, health, footer), and
+`DashboardLayout.decide` (in `ClaudeStatusCore`, unit-tested) gives the list its natural height
+unless the whole panel would not fit between the panel's top edge and the bottom of the
+usable area (menu bar and Dock excluded) of the display it opened on, less a 16 pt margin.
+Only then does the list become a `ScrollView` of exactly the remaining height, so header,
+health and footer stay visible. The available height is re-read when the panel moves,
+changes display or resizes, and when the screen configuration changes.
+
+The `MenuBarExtra` window grows with its content but does not shrink by itself (measured on
+macOS 27: after sessions were removed it kept its tallest height, with the dashboard centred
+in blank space). `PanelWindowObserver` therefore sets the hosting window's height to the
+dashboard's natural height, keeping its top edge under the menu bar item. Only public
+`NSWindow` API is used. Monitoring-health lines wrap instead of truncating.
+
 ## Data captured
 
 Only these fields are kept per session: session ID, event name, timestamps, `cwd`,

@@ -158,7 +158,8 @@ final class AppModel: ObservableObject {
 
     private func scanProcessesIfDue(now: Double, force: Bool = false) {
         guard force || now - processesScannedAt >= processScanInterval else { return }
-        processes = ProcessInspector.detectSessions(now: now)
+        // An isolated UI acceptance instance must never show the machine's real sessions.
+        processes = UIProbe.isActive ? [] : ProcessInspector.detectSessions(now: now)
         processesScannedAt = now
     }
 

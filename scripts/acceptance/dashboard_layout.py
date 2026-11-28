@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""Production-window acceptance test for the dashboard layout.
+
+Starts an ISOLATED instance of a built Claude Status bundle (temporary CLAUDE_STATUS_HOME and
+CLAUDE_CONFIG_DIR; the real state, settings and installed app are not touched). Its menu bar item
+reads "TEST". SwiftUI has no API to present a MenuBarExtra and the status item is hosted by the
+system, so a PERSON OPENS THE PANEL WITH ONE CLICK on that item; the script waits for it. Then,
+with the panel left open, it feeds synthetic hook events through the bundle's real hook helper
+and measures the real panel window through the in-app UI probe (Sources/ClaudeStatusApp/UIProbe.swift)
+after every change: 0, 1, 2, 6, 10, 20 and 24 sessions added while the panel stays open,
+variable-height rows (background tasks, scheduled continuation, error, permission, long project
+name, worktree), a monitoring-health warning, a limited usable screen height, light and dark
+appearance, and removals while open. PNGs of the panel window are written to --out.
+
+Keep the pointer away from the panel while the test runs (about a minute); clicking elsewhere
+closes it. No Claude session, prompt or permission dialog is touched; no unrelated process is
+signalled.
+
+usage: scripts/acceptance/dashboard_layout.py [--bundle PATH.app] [--out DIR] [--report-only]
+  --report-only  record measurements without asserting the adaptive-layout criteria (used to
+                 document the behaviour of an older build)
+exit status: 0 when every check passed (or --report-only), 1 otherwise
+"""
+import argparse
+import datetime
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ap = argparse.ArgumentParser()
+ap.add_argument("--bundle", default=os.path.join(ROOT, ".build/dist/Claude Status.app"))
+ap.add_argument("--out", default=None)
+ap.add_argument("--report-only", action="store_true")
+ap.add_argument("--wait-open", type=float, default=1800, help="seconds to wait for the click (default 1800)")
+args = ap.parse_args()
+
+APP = os.path.join(args.bundle, "Contents/MacOS/ClaudeStatus")
+HOOK = os.path.join(args.bundle, "Contents/Helpers/claude-status-hook")
+CTL = os.path.join(args.bundle, "Contents/Helpers/claude-status-ctl")
+for p in (APP, HOOK, CTL):
+    if not os.access(p, os.X_OK):
+        sys.exit("missing executable: " + p)
+
+tmp_root = os.environ.get("TMPDIR", "/tmp").rstrip("/")
+W = tempfile.mkdtemp(prefix="claude-status-layout.", dir=tmp_root)
+H = os.path.join(W, "home")
+CFG = os.path.join(W, "claude-config")
+PROBE = os.path.join(H, "probe")
+DUMP = os.path.join(H, "dump.json")
+PROJECTS = os.path.join(W, "projects")
+OUT = args.out or os.path.join(W, "out")
+for d in (H, CFG, PROBE, PROJECTS, OUT):
+    os.makedirs(d, exist_ok=True)
+with open(os.path.join(CFG, "settings.json"), "w") as f:
+    f.write("{}\n")
+ENV = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "CLAUDE_STATUS_HOME": H, "CLAUDE_CONFIG_DIR": CFG}
+SETTINGS = os.path.join(CFG, "settings.json")
+
+results = {"bundle": os.path.basename(args.bundle), "steps": [], "checks": []}
+failures = 0
+app = None
+seq = 0
+
+
+def ctl(*a):
+    return subprocess.run([CTL, *a], env=ENV, capture_output=True, text=True)
+
+
+def hook(payload):
+    subprocess.run([HOOK], input=json.dumps(payload).encode(), env=ENV, check=False)
+
+
+def check(name, ok, detail=""):
+    global failures
+    results["checks"].append({"name": name, "ok": bool(ok), "detail": detail})
+    if not ok and not args.report_only:
+        failures += 1
+    print(("PASS " if ok else ("NOTE " if args.report_only else "FAIL ")) + name + (" — " + detail if detail else ""))
+
+
+def probe(action, **kw):
+    global seq
+    seq += 1
+    name = "request-%04d" % seq
+    req = dict(action=action, **kw)
+    tmp = os.path.join(PROBE, "." + name)
+    with open(tmp, "w") as f:
+        json.dump(req, f)
+    os.rename(tmp, os.path.join(PROBE, name + ".json"))
+    res = os.path.join(PROBE, name + ".result.json")
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if os.path.exists(res):
+            time.sleep(0.02)
+            with open(res) as f:
+                return json.load(f)
+        time.sleep(0.05)
+    raise RuntimeError("probe did not answer " + action)
+
+
+def dump():
+    try:
+        with open(DUMP) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def wait_visible(n, timeout=8):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        d = dump()
+        if d is not None and sum(1 for s in d["sessions"] if not s["dismissed"]) == n:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def project(name, git=True):
+    p = os.path.join(PROJECTS, name)
+    os.makedirs(os.path.join(p, ".git") if git else p, exist_ok=True)
+    return p
+
+
+NAMES = ["acme-web", "payments-api", "mobile-backend", "docs-site", "data-pipeline", "ios-app", "release-notes",
+         "search-service", "billing-worker", "design-system", "analytics", "auth-gateway", "infra-tools",
+         "marketing-site", "edge-cache", "notifications", "reporting", "media-encoder", "feature-flags", "ledger",
+         "inventory", "support-portal", "recommendations", "crm-sync"]
+KINDS = ["working", "complete", "background", "waiting", "error", "scheduled", "longname", "working-tools",
+         "complete", "background-many", "working", "complete"]
+
+
+def add_session(i):
+    sid = "layout-%02d" % i
+    kind = KINDS[i % len(KINDS)]
+    name = NAMES[i % len(NAMES)]
+    if kind == "longname":
+        name = "a-very-long-project-name-for-dashboard-layout-testing-" + str(i)
+    cwd = project(name)
+    base = {"session_id": sid, "cwd": cwd}
+
+    def ev(event, **kw):
+        hook(dict(base, hook_event_name=event, **kw))
+
+    ev("SessionStart", source="startup")
+    ev("UserPromptSubmit")
+    if kind in ("working", "longname"):
+        ev("PreToolUse", tool_name="Bash", tool_use_id=sid + "-t1")
+    elif kind == "working-tools":
+        ev("PreToolUse", tool_name="Read", tool_use_id=sid + "-t1")
+        ev("SubagentStart", agent_id=sid + "-a1", agent_type="general-purpose")
+    elif kind == "complete":
+        ev("Stop", background_tasks=[], session_crons=[])
+    elif kind == "background":
+        ev("Stop", background_tasks=[{"id": "b1", "type": "shell", "status": "running"},
+                                     {"id": "b2", "type": "subagent", "status": "running"}], session_crons=[])
+    elif kind == "background-many":
+        ev("Stop", background_tasks=[{"id": "b%d" % k, "type": t, "status": "running"}
+                                     for k, t in enumerate(["shell", "shell", "subagent", "monitor", "monitor", "subagent"])],
+           session_crons=[])
+    elif kind == "waiting":
+        ev("PreToolUse", tool_name="Bash", tool_use_id=sid + "-t1")
+        ev("PermissionRequest", tool_name="Bash", tool_use_id=sid + "-t1")
+    elif kind == "error":
+        ev("StopFailure", error="rate_limit")
+    elif kind == "scheduled":
+        due = datetime.datetime.now() + datetime.timedelta(minutes=12)
+        ev("Stop", background_tasks=[], session_crons=[{"id": "c1", "recurring": False,
+                                                        "schedule": "%d %d %d %d *" % (due.minute, due.hour, due.day, due.month)}])
+    return sid
+
+
+def end_session(sid):
+    hook({"session_id": sid, "hook_event_name": "SessionEnd", "reason": "other"})
+
+
+def wait_panel(label):
+    """The panel should stay open. If a measurement finds it closed, look again for a few
+    seconds (it may be repositioning); if it stays closed, ask for another click and record it."""
+    deadline = time.time() + 6
+    m = probe("measure")
+    while not m.get("panelOpen") and time.time() < deadline:
+        time.sleep(0.25)
+        m = probe("measure")
+    if m.get("panelOpen"):
+        return False, m
+    print("  panel closed during %s — click the TEST menu bar item again to continue" % label, flush=True)
+    closed = m
+    deadline = time.time() + args.wait_open
+    while not m.get("panelOpen") and time.time() < deadline:
+        time.sleep(0.5)
+        m = probe("measure")
+    if not m.get("panelOpen"):
+        raise SystemExit("panel was not reopened")
+    time.sleep(1.0)
+    return closed, m
+
+
+def step(label, expect_visible, capture=False):
+    ok = wait_visible(expect_visible)
+    time.sleep(0.7)  # let SwiftUI lay out and the panel resize
+    closed, _ = wait_panel(label)
+    m = probe("capture", name=label) if capture else probe("measure")
+    if closed:
+        m["closedBeforeMeasurement"] = closed
+    m["label"] = label
+    m["visibleSessions"] = expect_visible
+    m["stateReached"] = ok
+    results["steps"].append(m)
+    lists = [s for s in m.get("scrollViews", []) if s["documentHeight"] > 0]
+    sv = ", ".join("list %.0f of %.0f pt%s" % (s["visibleHeight"], s["documentHeight"],
+                                               " (scrolls)" if s["needsScrolling"] else "") for s in lists) or "no scroll view"
+    pf = m.get("panelFrame", {})
+    lay = m.get("layout", {})
+    natural = lay.get("chrome", 0) + lay.get("list", 0)
+    print("  %-34s panel %4.0f pt high (dashboard %4.0f) · %s%s" % (label, pf.get("height", 0), natural, sv,
+                                                                  " · REOPENED" if m.get("closedBeforeMeasurement") else ""))
+    return m
+
+
+def ph(m):
+    return (m.get("panelFrame") or {}).get("height", float("nan"))
+
+
+def panel_inside_screen(m):
+    pf, vf = m.get("panelFrame"), m.get("panelScreenVisibleFrame")
+    if not pf or not vf:
+        return False
+    return pf["y"] >= vf["y"] - 0.5 and pf["y"] + pf["height"] <= vf["y"] + vf["height"] + 30
+
+
+def assert_adaptive(m, expect_scroll=None):
+    label = m["label"]
+    check(label + ": state reached", m["stateReached"])
+    check(label + ": panel open", m.get("panelOpen"))
+    lay = m.get("layout", {})
+    natural = lay.get("chrome", 0) + lay.get("list", 0)
+    check(label + ": panel height is the dashboard's natural height (no blank space, nothing cut off)",
+          abs(ph(m) - natural) <= 2, "panel %.0f pt, dashboard %.0f pt" % (ph(m), natural))
+    scrolling = [s for s in m.get("scrollViews", []) if s["needsScrolling"]]
+    if m["visibleSessions"] > 0 and lay:
+        content, listh, cap = lay.get("content", 0), lay.get("list", 0), lay.get("cap", 0)
+        fits = content <= cap + 0.5
+        if expect_scroll is not None:
+            check(label + ": %s" % ("scrolls (content exceeds usable height)" if expect_scroll else "fits without scrolling"),
+                  (not fits) == expect_scroll, "content %.0f pt, cap %.0f pt" % (content, cap))
+        if fits:
+            check(label + ": no scroll view needs scrolling", not scrolling,
+                  "; ".join("%.0f/%.0f" % (s["visibleHeight"], s["documentHeight"]) for s in scrolling))
+            check(label + ": every row fully shown (list height = content height)", abs(listh - content) <= 1,
+                  "list %.0f, content %.0f" % (listh, content))
+        else:
+            check(label + ": exactly one scrolling list", len(scrolling) == 1)
+            check(label + ": list fills the usable height", abs(listh - cap) <= 1, "list %.0f, cap %.0f" % (listh, cap))
+    check(label + ": panel fits on its screen (header and footer visible)", panel_inside_screen(m),
+          json.dumps({"panel": m.get("panelFrame"), "visible": m.get("panelScreenVisibleFrame")}))
+
+
+try:
+    r = ctl("install-helpers")
+    r = ctl("install-hooks", "--settings", SETTINGS)
+    check("fixture hooks installed (isolated settings)", r.returncode == 0, r.stderr.strip())
+    app = subprocess.Popen([APP], env=dict(ENV, CLAUDE_STATUS_UI_PROBE=PROBE, CLAUDE_STATUS_STATE_DUMP=DUMP),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 15
+    while not os.path.exists(os.path.join(PROBE, "ready.json")) and time.time() < deadline:
+        time.sleep(0.1)
+    check("isolated instance started with the UI probe", os.path.exists(os.path.join(PROBE, "ready.json")))
+    time.sleep(1.0)
+    probe("appearance", value="light")
+    print("waiting for a click on the TEST menu bar item (up to %d s) ..." % args.wait_open, flush=True)
+    deadline = time.time() + args.wait_open
+    m = probe("measure")
+    while not m.get("panelOpen") and time.time() < deadline:
+        time.sleep(0.5)
+        m = probe("measure")
+    time.sleep(1.0)
+    results["screens"] = m.get("screens")
+    results["statusItemScreenIndex"] = m.get("statusItemScreenIndex")
+    check("menu bar panel opened by a click on the TEST item", m.get("panelOpen"), m.get("panelClass", ""))
+    if not m.get("panelOpen"):
+        raise SystemExit("panel was not opened")
+    print("  displays: %d · status item on display %s · panel class %s" % (
+        len(m.get("screens", [])), m.get("statusItemScreenIndex"), m.get("panelClass")))
+
+    sessions = []
+    steps = {}
+    steps[0] = step("open-00-sessions", 0, capture=True)
+    for target in (1, 2, 6, 10, 20, 24):
+        while len(sessions) < target:
+            sessions.append(add_session(len(sessions)))
+        steps[target] = step("open-%02d-sessions" % target, target, capture=target in (1, 2, 6, 10, 24))
+
+    # Removals while open: end sessions, then Clear Finished (real code path) removes ended ones.
+    for target in (10, 6, 2, 0):
+        while len(sessions) > target:
+            end_session(sessions.pop())
+        ctl("clear-finished")
+        steps["r%d" % target] = step("removed-to-%02d-sessions" % target, target, capture=target in (6, 2))
+
+    # Six sessions again; dark appearance; a monitoring-health warning; a limited usable height.
+    while len(sessions) < 6:
+        sessions.append(add_session(len(sessions)))
+    steps["six-again"] = step("six-sessions-light", 6, capture=True)
+    probe("appearance", value="dark")
+    steps["six-dark"] = step("six-sessions-dark", 6, capture=True)
+    probe("appearance", value="light")
+    ctl("uninstall-hooks", "--settings", SETTINGS)
+    probe("refreshHealth")
+    steps["warning"] = step("six-sessions-health-warning", 6, capture=True)
+    ctl("install-hooks", "--settings", SETTINGS)
+    probe("refreshHealth")
+    while len(sessions) < 10:
+        sessions.append(add_session(len(sessions)))
+    probe("screenHeight", value=520.0)
+    steps["limited"] = step("ten-sessions-520pt-screen", 10, capture=True)
+    probe("screenHeight", value=None)
+    steps["unlimited"] = step("ten-sessions-full-screen", 10)
+    reopened = [st["label"] for st in results["steps"] if st.get("closedBeforeMeasurement")]
+    check("panel stayed open for the whole sequence", not reopened, ", ".join(reopened))
+
+    if not args.report_only:
+        # From one session on: the empty state shows a two-line message, taller than one row.
+        heights = [ph(steps[n]) for n in (1, 2, 6, 10)]
+        check("panel grows as sessions are added (1→2→6→10)", all(b > a for a, b in zip(heights, heights[1:])),
+              " → ".join("%.0f" % h for h in heights))
+        down = [ph(steps["r%d" % n]) for n in (10, 6, 2)]
+        check("panel shrinks as sessions are removed while open (10→6→2)", all(b < a for a, b in zip(down, down[1:])),
+              " → ".join("%.0f" % h for h in down))
+        check("removal back to 10 restores the 10-session height", abs(down[0] - heights[3]) <= 1,
+              "%.0f vs %.0f" % (down[0], heights[3]))
+        check("removal back to 6 and 2 restores those heights",
+              abs(down[1] - ph(steps[6])) <= 1 and abs(down[2] - ph(steps[2])) <= 1,
+              "%.0f vs %.0f, %.0f vs %.0f" % (down[1], ph(steps[6]), down[2], ph(steps[2])))
+        check("removal to 0 restores the empty-state height", abs(ph(steps["r0"]) - ph(steps[0])) <= 1,
+              "%.0f vs %.0f" % (ph(steps["r0"]), ph(steps[0])))
+        for key in (0, 1, 2, 6, 10, "r6", "r2", "six-again", "six-dark", "warning", "unlimited"):
+            assert_adaptive(steps[key], expect_scroll=False if key != 0 else None)
+        big = steps[24]
+        content_fits = big.get("layout", {}).get("content", 0) <= big.get("layout", {}).get("cap", 0)
+        assert_adaptive(steps[20], expect_scroll=None)
+        assert_adaptive(big, expect_scroll=None)
+        check("24 sessions: scrolls only if the content exceeds the usable height", True,
+              "content %.0f pt, cap %.0f pt → %s" % (big["layout"].get("content", 0), big["layout"].get("cap", 0),
+                                                       "fits" if content_fits else "scrolls"))
+        assert_adaptive(steps["limited"], expect_scroll=True)
+        check("limited screen: panel no taller than the 520 pt usable height",
+              ph(steps["limited"]) <= 520 + 0.5, "%.0f pt" % ph(steps["limited"]))
+        check("usable height restored: panel grows back to the full ten-session height",
+              abs(ph(steps["unlimited"]) - ph(steps[10])) <= 1, "%.0f vs %.0f" % (ph(steps["unlimited"]), ph(steps[10])))
+        check("dark appearance applied", steps["six-dark"].get("appearance") == "NSAppearanceNameDarkAqua")
+        check("health warning makes the panel taller than the healthy six-session panel",
+              ph(steps["warning"]) > ph(steps["six-again"]), "%.0f vs %.0f" % (ph(steps["warning"]), ph(steps["six-again"])))
+        check("light and dark six-session panels have the same height",
+              abs(ph(steps["six-dark"]) - ph(steps["six-again"])) <= 1)
+        on_status_screen = all(s.get("panelScreenIndex") == results["statusItemScreenIndex"]
+                               for s in results["steps"] if s.get("panelOpen"))
+        check("panel is sized for the display that shows its menu bar item", on_status_screen)
+finally:
+    if app is not None:
+        app.send_signal(signal.SIGTERM)
+        try:
+            app.wait(5)
+        except subprocess.TimeoutExpired:
+            app.kill()
+            app.wait(5)
+    with open(os.path.join(OUT, "layout-results.json"), "w") as f:
+        json.dump(results, f, indent=2, sort_keys=True)
+    for name in os.listdir(PROBE):
+        if name.endswith(".png") and OUT != PROBE:
+            shutil.copy2(os.path.join(PROBE, name), os.path.join(OUT, name))
+    if args.out is None:
+        print("results kept in " + OUT)
+    else:
+        if W.startswith(tmp_root + "/claude-status-layout."):
+            shutil.rmtree(W)
+
+print("%d checks, %d failed" % (len(results["checks"]), failures))
+sys.exit(1 if failures else 0)

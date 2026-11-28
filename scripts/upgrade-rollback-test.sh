@@ -9,13 +9,13 @@
 # (or pass --previous-zip PATH --previous-sha256 HEX). The real user's settings are hashed
 # before and after to prove they were not touched.
 #
-# usage: scripts/upgrade-rollback-test.sh [--previous-tag v1.0.2] [--previous-zip PATH --previous-sha256 HEX]
+# usage: scripts/upgrade-rollback-test.sh [--previous-tag v1.1.0] [--previous-zip PATH --previous-sha256 HEX]
 source "$(dirname "$0")/lib.sh"
 set +e
 cd "$REPO_ROOT" || exit 1
 [[ -d "$APP_BUNDLE" ]] || "$REPO_ROOT/scripts/build.sh" >/dev/null
 
-PREV_TAG="v1.0.2" PREV_ZIP="" PREV_SHA=""
+PREV_TAG="v1.1.0" PREV_ZIP="" PREV_SHA=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --previous-tag) PREV_TAG="$2"; shift 2 ;;

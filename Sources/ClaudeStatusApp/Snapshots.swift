@@ -67,7 +67,7 @@ enum Snapshots {
             model.loadPreview(records: demoSessions(now: now), unobserved: demoUnobserved(now: now),
                               health: demoHealth(now: now), now: now)
 
-            capture(DashboardView(model: model, scrollable: false).background(.regularMaterial), appearance: appearance,
+            capture(DashboardView(model: model).environment(\.dashboardAvailableHeight, 1000).environment(\.dashboardFitsWindow, false).background(.regularMaterial), appearance: appearance,
                     to: dir.appendingPathComponent("dashboard-\(suffix).png"))
             capture(PreferencesView(model: model), appearance: appearance,
                     to: dir.appendingPathComponent("preferences-\(suffix).png"))
