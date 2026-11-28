@@ -10,11 +10,21 @@ struct MenuBarLabel: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(nsImage: StatusStyle.menuBarImage(model.aggregate, activity: model.aggregateActivity))
-            if let text = labelText { Text(text).monospacedDigit() }
-            if UIProbe.isActive { Text("TEST") }   // isolated acceptance-test instance only
+            // The isolated acceptance-test instance reads "TEST". It is part of the same Text: a
+            // MenuBarExtra label showed only its first Text (the count hid a separate "TEST").
+            if let text = UIProbe.isActive ? ["TEST", labelText].compactMap({ $0 }).joined(separator: " ") : labelText {
+                Text(text).monospacedDigit()
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        // Acceptance probe only (no-ops otherwise): when the label changes relative to panel events.
+        .onChange(of: labelText) { old, new in
+            UIProbe.record("labelText", ["from": old ?? "", "to": new ?? "", "aggregate": model.aggregate.rawValue])
+        }
+        .onChange(of: model.aggregate) { old, new in UIProbe.record("labelState", ["from": old.rawValue, "to": new.rawValue]) }
+        .onAppear { UIProbe.record("labelAppear", [:]) }
+        .onDisappear { UIProbe.record("labelDisappear", [:]) }
     }
 
     private var labelText: String? {
@@ -371,6 +381,7 @@ struct PanelWindowObserver: NSViewRepresentable {
                 guard abs(content.height - h) > 0.5 else { return }
                 var frame = w.frameRect(forContentRect: NSRect(x: content.minX, y: content.minY, width: content.width, height: h))
                 frame.origin.y = w.frame.maxY - frame.height
+                MainActor.assumeIsolated { UIProbe.record("fit", ["from": Double(content.height), "to": Double(h)]) }
                 w.setFrame(frame, display: true)
             }
         }

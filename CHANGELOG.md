@@ -4,6 +4,20 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+- **Panel closing investigated: not caused by session changes.** The menu bar panel closes
+  when SwiftUI dismisses it: a click outside it, Escape, a Space change, display sleep or
+  screen lock. On macOS 27.2, 101 menu bar label changes (329 status item relayouts) and
+  another app coming to the front did not close it. Every recorded close followed a mouse-down
+  outside the app. Documented in `docs/ARCHITECTURE.md` ("Menu bar panel closing"). There is
+  no public API to keep a `MenuBarExtra` window open.
+- Acceptance probe (test instance only): records application activation, mouse-downs outside
+  the app, Escape, Space changes, screen lock, menu bar label changes, panel resizes, and the
+  moment the panel is shown or hidden. `dashboard_layout.py` labels each close with its cause
+  and fails only on a close with no interaction. The new `--close-probe` mode churns the label
+  width and brings another app to the front. The test instance's "TEST" marker is now part
+  of the label text, because a separate `Text` was hidden whenever a count was shown.
+
 ## [1.1.1] — 2026-11-28
 
 ### Fixed
