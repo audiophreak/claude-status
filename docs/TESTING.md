@@ -187,7 +187,7 @@ display of its menu bar item.
 |---|---|---|---|---|
 | Full sequence | 17 | 63 | 0 | — |
 | `--close-probe` 1 | 42 | 132 | 0 | — |
-| `--close-probe` 2 | 42 | 134 | 1 | mouse-down outside the app 233 ms before the panel hid |
+| `--close-probe` 2 | 42 | 134 | 1 | mouse-down outside the app 158 ms before the panel was found hidden |
 | Finder brought to the front, no click (probe 1) | — | — | 0 | panel resigned key, app inactive, panel stayed open |
 | Deliberate click on the desktop (probe 2) | — | — | 1 | resign key, mouse-down 2 ms later, hidden 84 ms after the mouse-down |
 
