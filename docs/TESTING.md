@@ -4,7 +4,7 @@
 `~/.claude/settings.json` or the installed state; destructive and negative cases use unique
 temporary directories.
 
-## Unit tests (`swift test`, 151 tests)
+## Unit tests (`swift test`, 161 tests)
 
 | Suite | Covers |
 |---|---|
@@ -17,6 +17,7 @@ temporary directories.
 | `HelperInstallerTests`, `ClaudePathsTests` | Helper install modes, idempotence, updates, refusal of missing/symlinked sources; settings path resolution (`CLAUDE_CONFIG_DIR`, `HOME`) |
 | `OrderedJSONTests` | Byte-exact round trip of `JSON.stringify` format, escapes and surrogates, invalid input, depth limit, key order and duplicates |
 | `RemediationV110Tests` | Permission tracking per tool call and thread (parallel tools, subagent requests, background activity, grant, denial by moving on, Esc denial), AskUserQuestion / plan approval through the permission flow, Desktop stop evidence (internal-agent SubagentStop), `/btw` self-correction, interrupt = cancellation not error, Esc silence bounds, Bash-bounded silence, background report provenance ("reported … ago", "at last report"), background subagent evidence, subagent never completing the parent, cron next-fire times, one-shot wakeup time without the prompt, overdue wakeups, scheduled + background overlap, sleep not counted (kernel wake time), concurrent sessions in one folder, PID reuse, PID-less records, restart reconciliation, storage bound, hidden session reappearing, sanitized diagnostic report (no ids, names, paths, e-mail), internal-agent parsing, rollback compatibility of records |
+| `DashboardLayoutTests` | Adaptive dashboard height: 0–10 sessions never scroll and grow with each session; 24 sessions scroll only when they exceed the usable height; the old 380 pt cap is gone; exact switch to scrolling at the boundary; fractional heights never clip a row; health warnings reduce the room for the list; limited heights; additions and removals give the same result; available height from the panel's display |
 | `RecordedSequenceTests` | Replays 15 sanitized event sequences recorded live (Desktop and CLI) through the parser and state machine with invariants (never Complete while background work or a wakeup is reported, never Error without `StopFailure`) and the expected labels |
 
 ## Integration tests (`scripts/integration-test.sh`, 65 checks)
@@ -60,6 +61,25 @@ unrelated settings preserved, helpers switched in both directions, records reada
 directions, a background session still *Working — Background* and a mid-turn session still
 *Working* after the upgrade, the upgraded hook ingesting new events, the self-test, the old
 bundle moved to the Trash, and the real settings file untouched.
+
+## Dashboard layout
+
+* `ClaudeStatus --layout-check` (run by `scripts/test.sh` and CI) hosts the real
+  `DashboardView` in offscreen windows with synthetic sessions: 0, 1, 2, 6, 10, 20 and 24
+  sessions, every row shape (background tasks, scheduled continuation, permission, error, long
+  project and worktree names), additions and removals in the same view, a monitoring-health
+  warning, usable heights of 3000, 900, 700, 520 and 300 pt, a window left taller than its
+  content (it must shrink back), and light and dark appearance. It checks the layout logic;
+  it does not show that the real menu bar panel behaves the same way.
+* `python3 scripts/acceptance/dashboard_layout.py [--bundle PATH.app]` tests the **real
+  `MenuBarExtra` panel**. It starts an isolated instance of a built bundle (temporary
+  `CLAUDE_STATUS_HOME` and `CLAUDE_CONFIG_DIR`; the installed app, real settings and state are
+  not touched) whose menu bar item reads "TEST". SwiftUI has no API to open a `MenuBarExtra`
+  and on macOS 27 the status item is hosted by the system, so a person opens the panel with
+  one click. With the panel open, the script feeds hook events through the bundle's real hook
+  helper and measures the panel window after every change through a test-only probe (active
+  only inside an isolated `CLAUDE_STATUS_HOME`; no private API, no Accessibility permission).
+  It writes `layout-results.json` and PNGs of the panel window.
 
 ## Real-world acceptance
 
@@ -304,6 +324,8 @@ evidence lines are shown as recorded (type and status only).
 ## Visual review
 
 `ClaudeStatus --render-snapshots DIR` renders the menu bar label for every aggregate state and
-the dashboard with sample sessions in light and dark appearance (`docs/images/`). AppKit
-buttons render as placeholders in `ImageRenderer`; the live menu needs a human look
-(see the README's indicator guide).
+the dashboard with sample sessions in light and dark appearance (`docs/images/`). Since 1.1.1
+the dashboard images go through the same view and sizing code as the menu bar panel (before,
+they bypassed the scroll view and so hid the squeezed-panel defect). Offscreen rendering is
+not proof of the panel's behaviour: that is established by `dashboard_layout.py` against the
+real panel (results above). AppKit buttons render as placeholders in `ImageRenderer`.

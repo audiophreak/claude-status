@@ -7,6 +7,11 @@ info "unit tests (swift test)"
 swift test 2>&1 | tee "$REPO_ROOT/.build/unit-tests.log" | grep -E "Executed|error|failed" | sed -E 's/\x1b\[[0-9;]*m//g' | tail -3
 grep -q "with 0 failures" "$REPO_ROOT/.build/unit-tests.log" || die "unit tests failed (see .build/unit-tests.log)"
 [[ "${1:-}" == "--unit-only" ]] && exit 0
+info "dashboard layout check (real DashboardView, offscreen; the production panel test is scripts/acceptance/dashboard_layout.py)"
+swift build --product ClaudeStatus >/dev/null
+"$(swift build --show-bin-path)/ClaudeStatus" --layout-check > "$REPO_ROOT/.build/layout-check.log" 2>&1 \
+  || { grep FAIL "$REPO_ROOT/.build/layout-check.log"; die "dashboard layout check failed (see .build/layout-check.log)"; }
+tail -1 "$REPO_ROOT/.build/layout-check.log"
 info "integration tests"
 "$REPO_ROOT/scripts/integration-test.sh"
 info "installer round-trip test (isolated HOME)"

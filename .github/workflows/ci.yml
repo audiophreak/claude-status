@@ -37,6 +37,9 @@ jobs:
       - name: Unit tests
         run: swift test
 
+      - name: Dashboard layout check (real DashboardView, offscreen)
+        run: .build/debug/ClaudeStatus --layout-check
+
       - name: Release bundle (arm64, ad-hoc signed)
         run: scripts/build.sh
 

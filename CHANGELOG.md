@@ -4,6 +4,39 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-11-28
+
+### Fixed
+- **Dashboard squeezed to about one session row.** In the menu bar panel the session list
+  sat in a `ScrollView` limited to 380 pt. A `MenuBarExtra` window takes the height its
+  content asks for, and a vertical `ScrollView` asks for almost none, so the panel showed a
+  sliver of the first row and a scrollbar on a mostly empty screen. The README screenshots
+  were rendered without the scroll view, so they did not show this.
+  The list now takes its natural height. The panel grows and shrinks as sessions come and
+  go, including while it is open. It scrolls only when header, all rows, monitoring health
+  and footer would not fit between the menu bar and the bottom of the usable area of the
+  display the panel opened on. Header, health and footer always stay visible. The
+  `MenuBarExtra` window grows with its content but does not shrink by itself, so the
+  dashboard sets the panel's height back to its content when sessions are removed.
+- **Monitoring health text was truncated.** Health lines now wrap.
+
+### Added
+- When finished sessions are hidden with **Clear Finished** while others are shown, the
+  dashboard says how many are hidden. Hidden sessions still count as running in the health
+  line ("6 of 6 running sessions observed").
+- `ClaudeStatus --layout-check`: offscreen regression check of the dashboard layout, run by
+  `scripts/test.sh` and CI. It covers 0–24 sessions, variable-height rows, long names, health
+  warnings, additions and removals, limited heights, a window left taller than its content,
+  and light and dark appearance.
+- `scripts/acceptance/dashboard_layout.py`: acceptance test of the real menu bar panel,
+  run against an isolated test instance whose menu bar item reads "TEST". A person opens the
+  panel with one click, because SwiftUI has no API to present a `MenuBarExtra`.
+- README screenshots now go through the same view and sizing code as the menu bar panel.
+
+### Changed
+- `scripts/upgrade-rollback-test.sh` now upgrades from v1.1.0 by default
+  (`--previous-tag v1.0.2` still works).
+
 ## [1.1.0] — 2026-11-27
 
 Monitoring accuracy and operational hardening. Every rule is backed by a documented hook

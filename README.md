@@ -24,7 +24,9 @@ work Claude is still waiting on), **continuation scheduled**, **waiting for you*
   </picture>
 </p>
 
-<sub>Screenshots are rendered by the app itself (`ClaudeStatus --render-snapshots DIR`) using demo sessions.</sub>
+<sub>Screenshots are rendered by the app itself (`ClaudeStatus --render-snapshots DIR`) using demo sessions,
+through the same view and sizing code as the menu bar panel. The real panel is checked separately
+(`scripts/acceptance/dashboard_layout.py`).</sub>
 
 ## Features
 
@@ -32,7 +34,8 @@ work Claude is still waiting on), **continuation scheduled**, **waiting for you*
   sessions, plus the number of sessions still working.
 - **Session dashboard:** project (and git worktree), client (Desktop / CLI), state and reason
   ("Approval required", "API error: rate_limit", "2 subagents"…), live turn timer or time since
-  completion with turn duration, and monitoring health.
+  completion with turn duration, and monitoring health. The panel grows and shrinks with the
+  sessions shown and scrolls only when they would not fit below the menu bar on that display.
 - **Honest states.** A session is only *Complete* when Claude Code reports that the response
   finished **and** that no background work (background commands, subagents, monitors,
   scheduled wakeups) is still running. While background work runs the session stays
@@ -232,6 +235,7 @@ changes made after installation. Old backups are never restored over a newer fil
 | Symptom | Fix |
 |---|---|
 | Dashboard shows *Claude Status hooks are not installed* or *helper missing* | Click **Set Up Claude Code Hooks…** (or `scripts/install.sh`) |
+| Health counts more running sessions than the dashboard lists | Finished sessions hidden with **Clear Finished** are still running and still counted. The dashboard says how many are hidden; each reappears on its next event. |
 | A session shows *Unknown — Not observed* | It is running but hasn't fired a hook since Claude Status started watching (for example it is idle, or waiting on a background command). It updates on its next prompt, tool call or turn end; no restart is needed. Interactive sessions in an untrusted folder hold back all hooks until you accept the trust dialog. |
 | *Unknown — Possibly interrupted* | The turn ended without a `Stop` (you pressed Stop or Esc, which Claude Code does not report). The next prompt updates it. |
 | A session stays *Working* after you pressed Esc or Stop | Claude Code fires no event for that. The row shows "no event for …" after 5 minutes and turns *Unknown* after 20 (with a Bash command running 11 / 60 minutes, another tool 30 minutes / 2 hours). Your next prompt fixes it immediately. |

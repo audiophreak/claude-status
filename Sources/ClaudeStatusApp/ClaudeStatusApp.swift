@@ -14,6 +14,16 @@ struct ClaudeStatusApp: App {
             try? SMAppService.mainApp.unregister()
             exit(0)
         }
+        if args.contains("--layout-check") {
+            _model = StateObject(wrappedValue: AppModel())
+            // A run-loop block, not a main-queue block: the check spins the run loop and the
+            // dashboard schedules work on the main queue, which must be able to drain.
+            RunLoop.main.perform {
+                let status = MainActor.assumeIsolated { LayoutCheck.run() }
+                exit(status)
+            }
+            return
+        }
         if let i = args.firstIndex(of: "--render-snapshots"), i + 1 < args.count {
             // Render after the application has finished launching, then quit.
             let dir = URL(fileURLWithPath: args[i + 1])
@@ -47,7 +57,10 @@ struct ClaudeStatusApp: App {
 
         let m = AppModel()
         _model = StateObject(wrappedValue: m)
-        DispatchQueue.main.async { m.start() }
+        DispatchQueue.main.async {
+            m.start()
+            UIProbe.start(model: m)
+        }
     }
 
     var body: some Scene {
