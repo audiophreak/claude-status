@@ -94,6 +94,69 @@ bundle moved to the Trash, and the real settings file untouched.
   probe hook in that folder recorded which events and fields Claude Code emits (names and
   structure only); the sanitized sequences are in `Tests/Fixtures/recorded/`.
 
+## Results — v1.1.1 (2026-11-28, macOS 27.2, Apple silicon, one built-in display 1728 × 1117 pt)
+
+### Automated
+
+| Suite | Result |
+|---|---|
+| Unit tests (`swift test`) | **161 / 161** passed (9 new in `DashboardLayoutTests`) |
+| Dashboard layout check (`ClaudeStatus --layout-check`, real `DashboardView` offscreen) | **passed** — 74 checks: 0–24 sessions, growth 190 → 265 → 523 → 766 → 1375 → 1619 pt for 1/2/6/10/20/24 sessions on a 3000 pt display, removal and re-addition reproducing fresh heights, health warning (+108 pt, wraps, no scrolling), 24 sessions at 900/700/520/300 pt scrolling inside a panel that fits, a window left taller than its content shrinking back (10 → 2 sessions: 766 → 265 pt), light and dark |
+| Integration / installer round trip / upgrade 1.1.0 → 1.1.1 → rollback | **65 / 65**, **24 / 24**, **25 / 25** (also 25 / 25 from 1.0.2) |
+| Isolated hook self-test | **12 / 12** |
+| Static analysis, gitleaks (tree) | clean |
+
+### Real menu bar panel (`dashboard_layout.py`, isolated TEST instance, one click by a person)
+
+The same sequence was run against the v1.1.0 build (`--report-only`) and the v1.1.1 build,
+each in the real `MenuBarExtraWindow`, with the panel left open while sessions were added
+and removed. Heights are of the panel window in points; usable height of the display below
+the menu bar 1005 pt.
+
+| Step | v1.1.0 panel | v1.1.0 session list | v1.1.1 panel | v1.1.1 session list |
+|---|---|---|---|---|
+| 1 session | 190 | 39 of 46 pt visible, scrolls | 211 | 46 pt, all rows, no scrolling |
+| 2 sessions | (panel closed) | | 258 | 93 pt, no scrolling |
+| 6 sessions | 190 | 47 of 351 pt, scrolls | 529 | 351 pt, no scrolling |
+| 10 sessions | (panel closed) | | 745 | 567 pt, no scrolling |
+| 20 sessions | 190 | 26 of 1107 pt, scrolls | 987 | 809 of 1107 pt, scrolls (fills the screen) |
+| 24 sessions | 190 | 26 of 1323 pt, scrolls | 987 | 809 of 1323 pt, scrolls |
+| removals while open (24 → 10 → 6 → 2 → 0 requested) | 190 | 39 pt, scrolls | 987 → 620 → 451 → 240 → 234 | natural height each time |
+| health warning, 6 sessions | 190 | 26 pt, scrolls | 545 (vs 529) | 351 pt, no scrolling |
+| dark appearance, 6 sessions | 190 | 47 pt, scrolls | 529 | 351 pt, no scrolling |
+| usable height limited to 520 pt, 10 sessions | 190 | 47 pt, scrolls | 504 | 326 of 567 pt, scrolls |
+| limit removed again | 190 | 47 pt, scrolls | 745 | 567 pt, no scrolling |
+
+In every v1.1.1 step the panel window's height equalled the dashboard's natural height
+(header + list + health + footer, within 2 pt): no blank space, no clipped row, and header,
+health and footer on screen. The panel was on the display that shows its menu bar item.
+
+The v1.1.0 run confirms the root cause: the panel sizes to its content's ideal height and the
+`ScrollView` asked for almost none, so the list got 26–47 pt whatever the number of sessions.
+A first v1.1.1 build grew correctly but did not shrink: after removals the panel kept 987 pt
+with the dashboard centred in blank space (the `MenuBarExtra` window grows but never
+shrinks by itself). The dashboard now sets the panel height itself; the run above is of that
+build.
+
+109 checks were evaluated; 5 failed, none because of the panel's layout:
+
+* Four removal checks expected exactly 10, 6 and 2 remaining rows and compared them with the
+  fresh 10/6/2-session panels. **Clear Finished**, which the test uses to remove ended
+  sessions, also hides completed sessions whose process still runs (documented behaviour), so
+  fewer rows remained. The panel still matched the dashboard's natural height after every
+  removal. The script now reads the remaining count from the state and checks natural height
+  and shrinking; row-for-row equality after removals is covered by `--layout-check`.
+* "Panel stayed open": the panel closed once by itself during the removals, and the person
+  reopened it. The same happened in the v1.1.0 run (three consecutive steps, without any of
+  the new sizing code) and in the first v1.1.1 run, so it is not caused by this change. The
+  cause is not yet known; the probe now keeps a window-event log for the next run.
+* The test instance showed "Hook executable missing" in its health section because the
+  driver called `install-helpers` without `--from` (events still reached the app through the
+  bundle's hook). Fixed in the driver; it now checks that step.
+
+The corrected driver has not yet been run against the real panel again (it needs another
+click); its setup steps were verified on their own.
+
 ## Results — v1.1.0 (2026-11-27, macOS 27.2, Apple silicon; Claude Code CLI 2.1.325; Claude Desktop with bundled Claude Code 2.1.330)
 
 ### Automated

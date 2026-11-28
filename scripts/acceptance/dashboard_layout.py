@@ -112,14 +112,33 @@ def dump():
         return None
 
 
+def visible_count():
+    d = dump()
+    return None if d is None else sum(1 for s in d["sessions"] if not s["dismissed"])
+
+
 def wait_visible(n, timeout=8):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        d = dump()
-        if d is not None and sum(1 for s in d["sessions"] if not s["dismissed"]) == n:
+        if visible_count() == n:
             return True
         time.sleep(0.05)
     return False
+
+
+def wait_stable(timeout=8):
+    """Removals: Clear Finished hides ended sessions and also completed ones whose process still
+    runs (by design), so the visible count is read from the state dump once it stops changing."""
+    deadline = time.time() + timeout
+    last, since = visible_count(), time.time()
+    while time.time() < deadline:
+        time.sleep(0.1)
+        n = visible_count()
+        if n != last:
+            last, since = n, time.time()
+        elif n is not None and time.time() - since >= 1.0:
+            return n
+    return last
 
 
 def project(name, git=True):
@@ -183,30 +202,42 @@ def end_session(sid):
 def wait_panel(label):
     """The panel should stay open. If a measurement finds it closed, look again for a few
     seconds (it may be repositioning); if it stays closed, ask for another click and record it."""
+    events = []
     deadline = time.time() + 6
     m = probe("measure")
+    events += m.get("windowEvents", [])
     while not m.get("panelOpen") and time.time() < deadline:
         time.sleep(0.25)
         m = probe("measure")
+        events += m.get("windowEvents", [])
     if m.get("panelOpen"):
-        return False, m
+        return False, events
     print("  panel closed during %s — click the TEST menu bar item again to continue" % label, flush=True)
     closed = m
     deadline = time.time() + args.wait_open
     while not m.get("panelOpen") and time.time() < deadline:
         time.sleep(0.5)
         m = probe("measure")
+        events += m.get("windowEvents", [])
     if not m.get("panelOpen"):
         raise SystemExit("panel was not reopened")
     time.sleep(1.0)
-    return closed, m
+    closed["windowEvents"] = events
+    return closed, events
 
 
 def step(label, expect_visible, capture=False):
-    ok = wait_visible(expect_visible)
+    """expect_visible: the number of sessions the dashboard should list, or None to take the
+    settled count from the state dump (removals)."""
+    if expect_visible is None:
+        expect_visible = wait_stable()
+        ok = expect_visible is not None
+    else:
+        ok = wait_visible(expect_visible)
     time.sleep(0.7)  # let SwiftUI lay out and the panel resize
-    closed, _ = wait_panel(label)
+    closed, events = wait_panel(label)
     m = probe("capture", name=label) if capture else probe("measure")
+    m["windowEvents"] = events + m.get("windowEvents", [])
     if closed:
         m["closedBeforeMeasurement"] = closed
     m["label"] = label
@@ -219,7 +250,7 @@ def step(label, expect_visible, capture=False):
     pf = m.get("panelFrame", {})
     lay = m.get("layout", {})
     natural = lay.get("chrome", 0) + lay.get("list", 0)
-    print("  %-34s panel %4.0f pt high (dashboard %4.0f) · %s%s" % (label, pf.get("height", 0), natural, sv,
+    print("  %-34s %2d listed · panel %4.0f pt high (dashboard %4.0f) · %s%s" % (label, expect_visible or 0, pf.get("height", 0), natural, sv,
                                                                   " · REOPENED" if m.get("closedBeforeMeasurement") else ""))
     return m
 
@@ -263,7 +294,8 @@ def assert_adaptive(m, expect_scroll=None):
 
 
 try:
-    r = ctl("install-helpers")
+    r = ctl("install-helpers", "--from", os.path.join(args.bundle, "Contents/Helpers"))
+    check("helpers installed in the isolated home", r.returncode == 0, r.stderr.strip())
     r = ctl("install-hooks", "--settings", SETTINGS)
     check("fixture hooks installed (isolated settings)", r.returncode == 0, r.stderr.strip())
     app = subprocess.Popen([APP], env=dict(ENV, CLAUDE_STATUS_UI_PROBE=PROBE, CLAUDE_STATUS_STATE_DUMP=DUMP),
@@ -297,12 +329,14 @@ try:
             sessions.append(add_session(len(sessions)))
         steps[target] = step("open-%02d-sessions" % target, target, capture=target in (1, 2, 6, 10, 24))
 
-    # Removals while open: end sessions, then Clear Finished (real code path) removes ended ones.
+    # Removals while open: end sessions, then Clear Finished (real code path). It hides the ended
+    # sessions and, by design, completed ones too, so fewer rows than `target` may remain.
     for target in (10, 6, 2, 0):
         while len(sessions) > target:
             end_session(sessions.pop())
         ctl("clear-finished")
-        steps["r%d" % target] = step("removed-to-%02d-sessions" % target, target, capture=target in (6, 2))
+        steps["r%d" % target] = step("removed-to-%02d-sessions" % target, None if target else 0,
+                                     capture=target in (6, 2))
 
     # Six sessions again; dark appearance; a monitoring-health warning; a limited usable height.
     while len(sessions) < 6:
@@ -330,14 +364,15 @@ try:
         heights = [ph(steps[n]) for n in (1, 2, 6, 10)]
         check("panel grows as sessions are added (1→2→6→10)", all(b > a for a, b in zip(heights, heights[1:])),
               " → ".join("%.0f" % h for h in heights))
-        down = [ph(steps["r%d" % n]) for n in (10, 6, 2)]
-        check("panel shrinks as sessions are removed while open (10→6→2)", all(b < a for a, b in zip(down, down[1:])),
+        # Row-for-row equality with freshly built panels is covered by --layout-check; here the
+        # remaining rows differ (Clear Finished also hides completed sessions).
+        down = [ph(steps[24])] + [ph(steps["r%d" % n]) for n in (10, 6, 2)]
+        check("panel shrinks as sessions are removed while open (24→10→6→2)", all(b < a for a, b in zip(down, down[1:])),
               " → ".join("%.0f" % h for h in down))
-        check("removal back to 10 restores the 10-session height", abs(down[0] - heights[3]) <= 1,
-              "%.0f vs %.0f" % (down[0], heights[3]))
-        check("removal back to 6 and 2 restores those heights",
-              abs(down[1] - ph(steps[6])) <= 1 and abs(down[2] - ph(steps[2])) <= 1,
-              "%.0f vs %.0f, %.0f vs %.0f" % (down[1], ph(steps[6]), down[2], ph(steps[2])))
+        for n in (10, 6, 2):
+            st = steps["r%d" % n]
+            check("removed-to-%02d: dashboard lists %s sessions, panel at its natural height" % (n, st["visibleSessions"]),
+                  st["visibleSessions"] <= n and abs(ph(st) - st["layout"].get("chrome", 0) - st["layout"].get("list", 0)) <= 2)
         check("removal to 0 restores the empty-state height", abs(ph(steps["r0"]) - ph(steps[0])) <= 1,
               "%.0f vs %.0f" % (ph(steps["r0"]), ph(steps[0])))
         for key in (0, 1, 2, 6, 10, "r6", "r2", "six-again", "six-dark", "warning", "unlimited"):
