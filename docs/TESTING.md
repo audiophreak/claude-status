@@ -105,6 +105,7 @@ bundle moved to the Trash, and the real settings file untouched.
 | Integration / installer round trip / upgrade 1.1.0 → 1.1.1 → rollback | **65 / 65**, **24 / 24**, **25 / 25** (also 25 / 25 from 1.0.2) |
 | Isolated hook self-test | **12 / 12** |
 | Static analysis, gitleaks (tree) | clean |
+| Performance (`scripts/perf.sh`, isolated, 50 sessions, 120 s idle) | idle CPU 0.033 % (1.1.0: 0.040 %), 19 MB footprint, event → indicator median 77 ms, hook median 4.9 ms, start-up 101 ms, bundle 3.5 MB — unchanged within noise |
 
 ### Real menu bar panel (`dashboard_layout.py`, isolated TEST instance, one click by a person)
 
