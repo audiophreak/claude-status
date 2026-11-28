@@ -307,8 +307,10 @@ and `--close-probe`, isolated instance; full log in [TESTING.md](TESTING.md)):
   The panel resigns key and the app becomes inactive, but the panel stays open.
 * Every close that was observed came from a mouse-down outside the app. The log shows the
   panel resigning key, then a global mouse-down (not in the menu bar) within 2–30 ms, then
-  the panel hiding 80–160 ms after the mouse-down. That holds for a deliberate click on the desktop and for
-  the one close during the session-change churn.
+  the panel found hidden at the next visibility sample, 84 and 158 ms after the mouse-down
+  (the probe samples visibility every 200 ms; the one occlusion event that was kept arrived
+  162 ms after the mouse-down). That holds for a deliberate click on the desktop and for the
+  one close during the session-change churn.
 * The earlier closes (v1.1.0 while sessions were added, v1.1.1 during removals) happened
   before the probe recorded input events, so their trigger was not captured. The one earlier
   run that listed the app's windows matches this dismissal: the panel window still existed but

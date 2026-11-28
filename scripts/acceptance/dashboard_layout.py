@@ -336,11 +336,12 @@ def assert_adaptive(m, expect_scroll=None):
 
 
 def close_probe():
-    """Panel-close investigation (docs/ARCHITECTURE.md, "Menu bar panel closing by itself").
-    Phase 1 changes the menu bar label's width ~70 times while the panel is open (counts 0-12,
-    the count text appearing and disappearing); each change makes the system relay out the
-    status item. Phase 2 brings another application to the front once, the known way a
-    MenuBarExtra window closes, so its event signature can be compared with phase 1."""
+    """Panel-close investigation (docs/ARCHITECTURE.md, "Menu bar panel closing").
+    Phase 1 changes the menu bar label's width about 40 times while the panel is open (three
+    cycles of counts 1-12, then the count removed); each change makes the system relay out the
+    status item. Phase 2 brings another application to the front once without a click (on
+    macOS 27.2 the panel stays open). Phase 3 waits for one click outside the panel, the
+    ordinary dismissal, so its event signature can be compared with any close in phase 1."""
     probe("measure")  # clear the event log
     churn, closes = [], []
     for cycle in range(3):
