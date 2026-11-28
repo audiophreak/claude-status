@@ -37,6 +37,9 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--bundle", default=os.path.join(ROOT, ".build/dist/Claude Status.app"))
 ap.add_argument("--out", default=None)
 ap.add_argument("--report-only", action="store_true")
+ap.add_argument("--close-probe", action="store_true",
+                help="instead of the layout sequence: stress the menu bar label width with the panel open, "
+                     "then bring the Finder to the front once, and record what closes the panel")
 ap.add_argument("--wait-open", type=float, default=1800, help="seconds to wait for the click (default 1800)")
 args = ap.parse_args()
 
@@ -68,12 +71,47 @@ app = None
 seq = 0
 
 
+def action(kind, detail):
+    """Driver actions with timestamps, to line them up with the app's window-event log."""
+    results.setdefault("actions", []).append({"t": time.time(), "kind": kind, "detail": detail})
+
+
 def ctl(*a):
+    action("ctl", a[0] if a else "")
     return subprocess.run([CTL, *a], env=ENV, capture_output=True, text=True)
 
 
 def hook(payload):
+    action("hook", "%s %s" % (payload.get("hook_event_name"), payload.get("session_id")))
     subprocess.run([HOOK], input=json.dumps(payload).encode(), env=ENV, check=False)
+
+
+# Events that dismiss a MenuBarExtra window by design (a click outside it, Escape, a Space change,
+# display sleep, screen lock). A close with none of these just before it is a defect.
+DISMISSALS = ("globalMouseDown", "localMouseDown", "localEscape", "NSWorkspaceActiveSpaceDidChangeNotification",
+              "NSWorkspaceScreensDidSleepNotification", "NSWorkspaceSessionDidResignActiveNotification", "screenIsLocked")
+
+
+def close_cause(events):
+    """For the first panelHidden in `events`: the interaction recorded up to 1 s before it, or None
+    if the panel closed without one. Returns (hidden?, cause)."""
+    hidden = [e for e in events if e["event"] == "panelHidden"]
+    if not hidden:
+        return False, None
+    t = hidden[0]["t"]
+    before = [e for e in events if e["event"] in DISMISSALS and t - 1.0 <= e["t"] <= t]
+    return True, (before[-1]["event"] + (" (menu bar)" if before[-1].get("inMenuBar") else "")) if before else None
+
+
+def print_timeline(events, until):
+    """Window events and driver actions of the few seconds before the panel was found closed."""
+    since = until - 12
+    rows = [(e["t"], "app   " + e["event"] + " " + " ".join("%s=%s" % (k, e[k]) for k in
+                                                         ("class", "visible", "key", "occluded", "from", "to", "bundle", "appActive", "inMenuBar", "window")
+                                                         if k in e)) for e in events if e.get("t", 0) >= since]
+    rows += [(a["t"], "drive " + a["kind"] + " " + a["detail"]) for a in results.get("actions", []) if since <= a["t"] <= until]
+    for t, text in sorted(rows):
+        print("    %+7.3f %s" % (t - until, text))
 
 
 def check(name, ok, detail=""):
@@ -84,11 +122,11 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else ("NOTE " if args.report_only else "FAIL ")) + name + (" — " + detail if detail else ""))
 
 
-def probe(action, **kw):
+def probe(act, **kw):
     global seq
     seq += 1
     name = "request-%04d" % seq
-    req = dict(action=action, **kw)
+    req = dict(action=act, **kw)
     tmp = os.path.join(PROBE, "." + name)
     with open(tmp, "w") as f:
         json.dump(req, f)
@@ -101,7 +139,7 @@ def probe(action, **kw):
             with open(res) as f:
                 return json.load(f)
         time.sleep(0.05)
-    raise RuntimeError("probe did not answer " + action)
+    raise RuntimeError("probe did not answer " + act)
 
 
 def dump():
@@ -212,8 +250,12 @@ def wait_panel(label):
         events += m.get("windowEvents", [])
     if m.get("panelOpen"):
         return False, events
-    print("  panel closed during %s — click the TEST menu bar item again to continue" % label, flush=True)
+    _, cause = close_cause(events)
+    print("  panel closed during %s (%s) — click the TEST menu bar item again to continue"
+          % (label, ("dismissed: " + cause) if cause else "NO INTERACTION RECORDED"), flush=True)
+    print_timeline(events, time.time())
     closed = m
+    closed["closeCause"] = cause
     deadline = time.time() + args.wait_open
     while not m.get("panelOpen") and time.time() < deadline:
         time.sleep(0.5)
@@ -293,6 +335,105 @@ def assert_adaptive(m, expect_scroll=None):
           json.dumps({"panel": m.get("panelFrame"), "visible": m.get("panelScreenVisibleFrame")}))
 
 
+def close_probe():
+    """Panel-close investigation (docs/ARCHITECTURE.md, "Menu bar panel closing by itself").
+    Phase 1 changes the menu bar label's width ~70 times while the panel is open (counts 0-12,
+    the count text appearing and disappearing); each change makes the system relay out the
+    status item. Phase 2 brings another application to the front once, the known way a
+    MenuBarExtra window closes, so its event signature can be compared with phase 1."""
+    probe("measure")  # clear the event log
+    churn, closes = [], []
+    for cycle in range(3):
+        sids = []
+        for k in range(12):
+            sid = "churn-%d-%02d" % (cycle, k)
+            sids.append(sid)
+            hook({"session_id": sid, "cwd": project("churn-%02d" % k), "hook_event_name": "SessionStart", "source": "startup"})
+            hook({"session_id": sid, "cwd": project("churn-%02d" % k), "hook_event_name": "UserPromptSubmit"})
+            time.sleep(0.35)
+            m = probe("measure")
+            churn.append({"t": time.time(), "working": k + 1, "panelOpen": m.get("panelOpen"),
+                          "statusItem": m.get("statusItem"), "windowEvents": m.get("windowEvents", [])})
+            if not m.get("panelOpen"):
+                churn_closed(churn[-1], closes, "label change to %d" % (k + 1), churn[-2] if len(churn) > 1 else None)
+        for sid in sids:
+            end_session(sid)
+        ctl("clear-finished")
+        time.sleep(0.8)
+        m = probe("measure")
+        churn.append({"t": time.time(), "working": 0, "panelOpen": m.get("panelOpen"),
+                      "statusItem": m.get("statusItem"), "windowEvents": m.get("windowEvents", [])})
+        if not m.get("panelOpen"):
+            churn_closed(churn[-1], closes, "the count was removed", churn[-2] if len(churn) > 1 else None)
+    labels = sum(1 for c in churn for e in c["windowEvents"] if e["event"] == "labelText")
+    relayouts = sum(1 for c in churn for e in c["windowEvents"]
+                    if e.get("class") == "NSStatusBarWindow" and e["event"] in ("NSWindowDidResizeNotification", "NSWindowDidMoveNotification"))
+    widths = sorted({round(c["statusItem"]["width"], 1) for c in churn if c.get("statusItem")})
+    unexplained = [c for c in closes if not c["closeCause"]]
+    results["closeProbe"] = {"labelChurn": churn, "labelChanges": labels, "statusItemRelayouts": relayouts,
+                             "statusItemWidths": widths, "closesDuringChurn": len(closes),
+                             "closeCauses": [c["closeCause"] for c in closes]}
+    check("label churn: %d label changes, %d status item relayouts (widths %s pt), no close without an interaction"
+          % (labels, relayouts, widths), not unexplained,
+          "%d closes, %d dismissed by an interaction" % (len(closes), len(closes) - len(unexplained)))
+
+    # Phase 2: another application comes to the front (no click). Observation, not a requirement:
+    # on macOS 27.2 the panel resigned key but stayed open.
+    print("phase 2: bringing the Finder to the front (no click)", flush=True)
+    probe("measure")
+    r = probe("activateFinder")
+    time.sleep(3.0)
+    m = probe("measure")
+    results["closeProbe"]["finderActivation"] = {"ok": r.get("ok"), "panelOpenAfter": m.get("panelOpen"),
+                                                 "windowEvents": m.get("windowEvents", [])}
+    print_timeline(m.get("windowEvents", []), time.time())
+    print("INFO another app activated: panel %s" % ("stayed open" if m.get("panelOpen") else "closed"), flush=True)
+    if not m.get("panelOpen"):
+        print("  click the TEST item again to continue", flush=True)
+        wait_reopen()
+
+    # Phase 3: the person clicks once outside the panel, the ordinary way it is dismissed.
+    print("phase 3: click once on the desktop (outside the panel) ...", flush=True)
+    events = []
+    deadline = time.time() + args.wait_open
+    m = probe("measure")
+    while m.get("panelOpen") and time.time() < deadline:
+        time.sleep(0.25)
+        m = probe("measure")
+        events += m.get("windowEvents", [])
+    time.sleep(0.5)
+    events += probe("measure").get("windowEvents", [])
+    results["closeProbe"]["outsideClick"] = {"panelOpenAfter": m.get("panelOpen"), "windowEvents": events}
+    print_timeline(events, time.time())
+    hidden = [e for e in events if e["event"] == "panelHidden"]
+    downs = [e for e in events if e["event"] == "globalMouseDown"]
+    check("a click outside the panel closes it, and the probe records the click before the panel hides",
+          hidden and downs and downs[0]["t"] <= hidden[0]["t"],
+          "mouse-down %+.3f s before hide" % (hidden[0]["t"] - downs[0]["t"]) if hidden and downs else "")
+
+
+def churn_closed(entry, closes, what, previous=None):
+    _, cause = close_cause((previous or {}).get("windowEvents", []) + entry["windowEvents"])
+    entry["closeCause"] = cause
+    closes.append(entry)
+    print("  panel closed after %s (%s) — click the TEST item again"
+          % (what, ("dismissed: " + cause) if cause else "NO INTERACTION RECORDED"), flush=True)
+    print_timeline(entry["windowEvents"], time.time())
+    wait_reopen()
+
+
+def wait_reopen():
+    deadline = time.time() + args.wait_open
+    m = probe("measure")
+    while not m.get("panelOpen") and time.time() < deadline:
+        time.sleep(0.5)
+        m = probe("measure")
+    if not m.get("panelOpen"):
+        raise SystemExit("panel was not reopened")
+    time.sleep(1.0)
+    probe("measure")
+
+
 try:
     r = ctl("install-helpers", "--from", os.path.join(args.bundle, "Contents/Helpers"))
     check("helpers installed in the isolated home", r.returncode == 0, r.stderr.strip())
@@ -320,6 +461,10 @@ try:
         raise SystemExit("panel was not opened")
     print("  displays: %d · status item on display %s · panel class %s" % (
         len(m.get("screens", [])), m.get("statusItemScreenIndex"), m.get("panelClass")))
+
+    if args.close_probe:
+        close_probe()
+        raise SystemExit(0)
 
     sessions = []
     steps = {}
@@ -356,8 +501,14 @@ try:
     steps["limited"] = step("ten-sessions-520pt-screen", 10, capture=True)
     probe("screenHeight", value=None)
     steps["unlimited"] = step("ten-sessions-full-screen", 10)
-    reopened = [st["label"] for st in results["steps"] if st.get("closedBeforeMeasurement")]
-    check("panel stayed open for the whole sequence", not reopened, ", ".join(reopened))
+    reopened = [st for st in results["steps"] if st.get("closedBeforeMeasurement")]
+    dismissed = ["%s (%s)" % (st["label"], st["closedBeforeMeasurement"]["closeCause"]) for st in reopened
+                 if st["closedBeforeMeasurement"].get("closeCause")]
+    if dismissed:
+        print("NOTE panel dismissed by an interaction (not a defect): " + ", ".join(dismissed))
+    check("panel never closed without a click, Escape, Space change or screen lock",
+          all(st["closedBeforeMeasurement"].get("closeCause") for st in reopened),
+          ", ".join(st["label"] for st in reopened if not st["closedBeforeMeasurement"].get("closeCause")))
 
     if not args.report_only:
         # From one session on: the empty state shows a two-line message, taller than one row.

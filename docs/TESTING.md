@@ -79,7 +79,12 @@ bundle moved to the Trash, and the real settings file untouched.
   one click. With the panel open, the script feeds hook events through the bundle's real hook
   helper and measures the panel window after every change through a test-only probe (active
   only inside an isolated `CLAUDE_STATUS_HOME`; no private API, no Accessibility permission).
-  It writes `layout-results.json` and PNGs of the panel window.
+  It writes `layout-results.json` and PNGs of the panel window. The probe also logs window,
+  activation, label and input events (event kinds and times only). Every close is labelled
+  with the interaction that dismissed it; only a close without one fails.
+  `--close-probe` instead changes the menu bar label width about 40 times with the panel open,
+  brings the Finder to the front, then waits for one click outside the panel (see
+  ARCHITECTURE.md, "Menu bar panel closing").
 
 ## Real-world acceptance
 
@@ -155,8 +160,48 @@ build.
   driver called `install-helpers` without `--from` (events still reached the app through the
   bundle's hook). Fixed in the driver; it now checks that step.
 
-The corrected driver has not yet been run against the real panel again (it needs another
-click); its setup steps were verified on their own.
+### Real menu bar panel — corrected driver and panel-close investigation (2026-11-28)
+
+Fresh `scripts/build.sh` bundle (1.1.1 plus the probe changes), isolated TEST instance, one
+display, usable height 1005 pt.
+
+**Full sequence (`dashboard_layout.py`): 111 checks, 0 failed.** The panel stayed open for the
+whole sequence. Health showed no missing-helper warning, so the panel is 21 pt shorter than in
+the run above.
+
+| Step | Panel (pt) | Session list |
+|---|---|---|
+| 0 sessions | 213 | empty-state message |
+| 1 / 2 / 6 / 10 sessions | 190 / 237 / 508 / 724 | natural height, no scrolling |
+| 20 / 24 sessions | 987 / 987 | 830 of 1107 / 830 of 1323 pt, scrolls (fills the screen) |
+| removals while open (24 → 7 → 4 → 1 → 0 listed) | 987 → 599 → 430 → 219 → 213 | natural height each time; back to the empty-state height |
+| 6 sessions light / dark / health warning | 508 / 508 / 529 | no scrolling |
+| 10 sessions, usable height 520 pt / restored | 504 / 724 | 347 of 567 pt, scrolls / no scrolling |
+
+In every step the panel matched the dashboard's natural height within 2 pt and fitted on the
+display of its menu bar item.
+
+**Close investigation.** Each row is a separate run with the panel open:
+
+| Run | Label changes | Status item relayouts | Closes | Cause recorded |
+|---|---|---|---|---|
+| Full sequence | 17 | 63 | 0 | — |
+| `--close-probe` 1 | 42 | 132 | 0 | — |
+| `--close-probe` 2 | 42 | 134 | 1 | mouse-down outside the app 233 ms before the panel hid |
+| Finder brought to the front, no click (probe 1) | — | — | 0 | panel resigned key, app inactive, panel stayed open |
+| Deliberate click on the desktop (probe 2) | — | — | 1 | resign key, mouse-down 2 ms later, hidden 84 ms after the mouse-down |
+
+The status item was 72–89 pt wide and moved by up to 27 pt. Within each run the same three
+`NSStatusBarWindow` window numbers and the same panel window appear in every event, so neither
+the status item nor the panel was recreated. The earlier closes (v1.1.0: reported closed for
+three steps while sessions were added; v1.1.1: once during removals in each run) predate the
+input log. The only earlier run that listed windows at the close (second v1.1.1 run) matches a
+dismissal: the panel window existed but was hidden, and three status bar windows were present
+as usual.
+
+Observation, not changed here: the panel keeps the horizontal position it opened at. When
+the menu bar item's width changes while it is open, the item moves (here by up to 27 pt) and
+the panel no longer sits exactly under it until it is reopened.
 
 ## Results — v1.1.0 (2026-11-27, macOS 27.2, Apple silicon; Claude Code CLI 2.1.325; Claude Desktop with bundled Claude Code 2.1.330)
 

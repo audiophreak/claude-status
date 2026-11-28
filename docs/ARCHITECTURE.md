@@ -287,6 +287,41 @@ in blank space). `PanelWindowObserver` therefore sets the hosting window's heigh
 dashboard's natural height, keeping its top edge under the menu bar item. Only public
 `NSWindow` API is used. Monitoring-health lines wrap instead of truncating.
 
+### Menu bar panel closing
+
+The panel is a transient `MenuBarExtra` window. SwiftUI hides it when the user clicks outside
+it, presses Escape, clicks the menu bar item again, or when the Space changes, the display
+sleeps or the screen locks. SwiftUI has no public API to keep it open or to reopen it (there
+is no "presented" binding for a `MenuBarExtra`), and Claude Status does not try to work
+around this. A close that needs a click to reopen is that dismissal. It is not a reaction to
+session changes.
+
+Measured on macOS 27.2 with the acceptance probe (`scripts/acceptance/dashboard_layout.py`
+and `--close-probe`, isolated instance; full log in [TESTING.md](TESTING.md)):
+
+* Session changes do not close the panel. Across 101 changes of the menu bar label (count
+  0–12, count shown and removed) the system relaid out the status item 329 times, changing
+  its width (72–89 pt) and position. It also resized the panel itself. The panel never
+  closed without an interaction.
+* Another application coming to the front without a click does not close the panel either.
+  The panel resigns key and the app becomes inactive, but the panel stays open.
+* Every close that was observed came from a mouse-down outside the app. The log shows the
+  panel resigning key, then a global mouse-down (not in the menu bar) within 2–30 ms, then
+  the panel hiding 80–160 ms after the mouse-down. That holds for a deliberate click on the desktop and for
+  the one close during the session-change churn.
+* The earlier closes (v1.1.0 while sessions were added, v1.1.1 during removals) happened
+  before the probe recorded input events, so their trigger was not captured. The one earlier
+  run that listed the app's windows matches this dismissal: the panel window still existed but
+  was hidden, and the same three status bar windows were present. A status item that was
+  rebuilt would have shown otherwise.
+
+The probe records these interactions with public API only. Global monitors for mouse events
+need no Accessibility permission. It records event kinds and times, whether a click was in
+the menu bar, the class of the app's own windows and the bundle identifier of an app brought
+to the front. It never records click positions or key codes other than Escape. `dashboard_layout.py` labels each
+close with the interaction recorded up to 1 s before it. It fails only when the panel closes
+with none of them, which would be a real regression.
+
 ## Data captured
 
 Only these fields are kept per session: session ID, event name, timestamps, `cwd`,

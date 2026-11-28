@@ -11,7 +11,9 @@ import SwiftUI
 /// scroll views, and draws the panel window into a PNG. Results go to `request-NNN.result.json`.
 /// It cannot open the panel: SwiftUI has no API to present a MenuBarExtra and the status item is
 /// hosted by the system, so a person opens it with a real click (the test instance's menu bar
-/// item reads "TEST"). Nothing here uses private API or needs Accessibility permission.
+/// item reads "TEST"). It also logs window, activation, label and input events (kinds and times
+/// only) so every close of the panel can be attributed (docs/ARCHITECTURE.md, "Menu bar panel
+/// closing"). Nothing here uses private API or needs Accessibility permission.
 /// It reads no Claude state of its own and, while active, the app does not scan for Claude
 /// processes, so no unrelated session can appear in a capture.
 @MainActor
@@ -35,6 +37,9 @@ enum UIProbe {
     /// Window events of this process since the last measurement (when and why the panel closed).
     private static var events: [[String: Any]] = []
     private static var eventObservers: [NSObjectProtocol] = []
+    private static var monitors: [Any] = []
+    /// Panel visibility at the last poll, to log the moment it is shown or hidden.
+    private static var panelWasVisible = false
 
     static func start(model: AppModel) {
         self.model = model
@@ -45,23 +50,87 @@ enum UIProbe {
         timer = t
         let names: [Notification.Name] = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
                                           NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification,
-                                          NSWindow.didResizeNotification]
+                                          NSWindow.didResizeNotification, NSWindow.didMoveNotification,
+                                          NSWindow.didChangeScreenNotification]
         for name in names {
             eventObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
                 guard let w = note.object as? NSWindow else { return }
-                let cls = String(describing: type(of: w))
                 MainActor.assumeIsolated {
-                    events.append(["t": Date().timeIntervalSince1970, "event": note.name.rawValue, "class": cls,
-                                   "visible": w.isVisible, "occluded": !w.occlusionState.contains(.visible),
-                                   "frame": rect(w.frame)])
-                    if events.count > 200 { events.removeFirst(events.count - 200) }
+                    record(note.name.rawValue, ["class": String(describing: type(of: w)), "window": w.windowNumber,
+                                                "visible": w.isVisible, "key": w.isKeyWindow,
+                                                "occluded": !w.occlusionState.contains(.visible), "frame": rect(w.frame)])
                 }
             })
         }
+        // Application activation (measured on macOS 27.2: losing it alone does not close the panel).
+        for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification,
+                     NSApplication.didHideNotification, NSApplication.didChangeScreenParametersNotification] {
+            eventObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated { record(note.name.rawValue, [:]) }
+            })
+        }
+        // Interactions that dismiss a MenuBarExtra window: mouse-downs outside this app (global
+        // monitors for mouse events need no Accessibility permission), mouse-downs and Escape in
+        // its own windows, Space changes, display sleep and screen lock. Times and kinds only.
+        let mouse: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        monitors.append(NSEvent.addGlobalMonitorForEvents(matching: mouse) { e in
+            let p = NSEvent.mouseLocation
+            let menuBar = NSScreen.screens.contains { $0.frame.contains(p) && p.y >= $0.visibleFrame.maxY }
+            MainActor.assumeIsolated { record("globalMouseDown", ["type": Int(e.type.rawValue), "inMenuBar": menuBar]) }
+        } as Any)
+        monitors.append(NSEvent.addLocalMonitorForEvents(matching: mouse.union(.keyDown)) { e in
+            if e.type != .keyDown || e.keyCode == 53 {
+                MainActor.assumeIsolated {
+                    record(e.type == .keyDown ? "localEscape" : "localMouseDown",
+                           ["window": e.window.map { String(describing: type(of: $0)) } ?? "none"])
+                }
+            }
+            return e
+        } as Any)
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            eventObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated { record(note.name.rawValue, [:]) }
+            })
+        }
+        eventObservers.append(DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { record("screenIsLocked", [:]) }
+        })
+        // Which application became frontmost (bundle identifier only; isolated test instance).
+        eventObservers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let id = app?.bundleIdentifier ?? "?"
+            let mine = app?.processIdentifier == getpid()
+            MainActor.assumeIsolated { record("workspaceDidActivateApplication", ["bundle": id, "self": mine]) }
+        })
         write(["ready": true, "pid": Double(getpid())], to: dir.appendingPathComponent("ready.json"))
     }
 
+    /// Append one entry to the window-event log (kept to the last 400 entries).
+    static func record(_ event: String, _ info: [String: Any]) {
+        guard isActive else { return }
+        var e = info
+        e["t"] = Date().timeIntervalSince1970
+        e["event"] = event
+        e["appActive"] = NSApp.isActive
+        e["keyWindow"] = NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "none"
+        if let b = statusButton(), let bw = b.window { e["statusItem"] = rect(bw.convertToScreen(b.convert(b.bounds, to: nil))) }
+        events.append(e)
+        if events.count > 400 { events.removeFirst(events.count - 400) }
+    }
+
+    private static func trackPanelVisibility() {
+        let shown = panel() != nil
+        if shown != panelWasVisible {
+            panelWasVisible = shown
+            record(shown ? "panelShown" : "panelHidden", [:])
+        }
+    }
+
     private static func poll() {
+        trackPanelVisibility()
         guard let dir = directory,
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
         for name in names.sorted() where name.hasPrefix("request-") && name.hasSuffix(".json") && !name.hasSuffix(".result.json") {
@@ -86,6 +155,14 @@ enum UIProbe {
             return ["ok": true]
         case "measure":
             return measure()
+        case "activateFinder":
+            // Another application comes to the front (the Finder, always running): the controlled
+            // trigger for the panel-close investigation. Public API; nothing is launched.
+            guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
+                return ["ok": false, "error": "Finder not running"]
+            }
+            record("probeActivateFinder", [:])
+            return ["ok": finder.activate(options: [])]
         case "refreshHealth":
             model?.refreshHealth()
             return ["ok": model != nil]
@@ -101,7 +178,7 @@ enum UIProbe {
 
     // MARK: Finding our own windows
 
-    private static func statusButton() -> NSButton? {
+    static func statusButton() -> NSButton? {
         for w in NSApp.windows where String(describing: type(of: w)).contains("StatusBarWindow") {
             if let b = find(NSButton.self, in: w.contentView) { return b }
         }
@@ -133,11 +210,12 @@ enum UIProbe {
 
     // MARK: Measurement and capture
 
-    private static func rect(_ r: NSRect) -> [String: Double] {
+    static func rect(_ r: NSRect) -> [String: Double] {
         ["x": r.origin.x, "y": r.origin.y, "width": r.width, "height": r.height]
     }
 
     private static func measure() -> [String: Any] {
+        trackPanelVisibility()
         var out: [String: Any] = ["ok": true, "layout": DashboardView.lastLayout, "windowEvents": events,
                                   "screens": NSScreen.screens.map { s -> [String: Any] in
                                       ["frame": rect(s.frame), "visibleFrame": rect(s.visibleFrame), "scale": s.backingScaleFactor]
