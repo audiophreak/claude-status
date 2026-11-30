@@ -48,6 +48,9 @@ $NOTES_SECTION
 - **From 1.0.x:** quit Claude Status, replace the app with this one, open it. It refreshes its
   helpers; \`~/.claude/settings.json\` is not changed (same hook registration) and running
   sessions stay visible.
+- **Power Guard (1.2.0+):** after opening the new app, click **Install Power Guard…** in the
+  menu bar panel to keep the Mac awake while Claude Code works (a per-user launchd agent; no
+  administrator rights). From a source checkout, \`scripts/install.sh\` installs it.
 - **Roll back** to any earlier 1.x release (from a source checkout):
   \`scripts/rollback.sh ClaudeStatus-<version>-macos-arm64.zip --sha256 <checksum>\`. Without a
   checkout: quit, replace the app with the older one, open it and click **Set Up Claude Code

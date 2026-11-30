@@ -4,7 +4,7 @@
 `~/.claude/settings.json` or the installed state; destructive and negative cases use unique
 temporary directories.
 
-## Unit tests (`swift test`, 161 tests)
+## Unit tests (`swift test`, 201 tests)
 
 | Suite | Covers |
 |---|---|
@@ -18,6 +18,7 @@ temporary directories.
 | `OrderedJSONTests` | Byte-exact round trip of `JSON.stringify` format, escapes and surrogates, invalid input, depth limit, key order and duplicates |
 | `RemediationV110Tests` | Permission tracking per tool call and thread (parallel tools, subagent requests, background activity, grant, denial by moving on, Esc denial), AskUserQuestion / plan approval through the permission flow, Desktop stop evidence (internal-agent SubagentStop), `/btw` self-correction, interrupt = cancellation not error, Esc silence bounds, Bash-bounded silence, background report provenance ("reported … ago", "at last report"), background subagent evidence, subagent never completing the parent, cron next-fire times, one-shot wakeup time without the prompt, overdue wakeups, scheduled + background overlap, sleep not counted (kernel wake time), concurrent sessions in one folder, PID reuse, PID-less records, restart reconciliation, storage bound, hidden session reappearing, sanitized diagnostic report (no ids, names, paths, e-mail), internal-agent parsing, rollback compatibility of records |
 | `DashboardLayoutTests` | Adaptive dashboard height: 0–10 sessions never scroll and grow with each session; 24 sessions scroll only when they exceed the usable height; the old 380 pt cap is gone; exact switch to scrolling at the boundary; fractional heights never clip a row; health warnings reduce the room for the list; limited heights; additions and removals give the same result; available height from the panel's display |
+| `PowerPolicyTests`, `PowerGuardEngineTests`, `PowerControlTests`, `LegacyKeepAwakeTests` | Power Guard: foreground / background-after-Stop / stale background report / missing vs empty `background_tasks` / wakeup levels (soon, later, distant, overdue, recurring) / waiting with and without background / exited, ended, unobserved, stale and interrupted sessions / subagent activity window; grace period, full→system downgrade, clock jumps, concurrent sessions, leases, manual hold, disabled, display prevention off; engine lifecycle with a fake backend, duplicate and out-of-order events, process termination, assertion loss recovery, create failure reported, grace across restart, lease expiry and process exit, manual hold expiry, corrupt config, log without session content; config clamping and parsing, durations, lease ids / labels / modes, report detection of dead daemon, stale state, intended-vs-verified mismatch and uninstalled service; launch agent plist and isolation from the real launchd domain; legacy keep-awake removal preserving other hooks, exact restore, refusal of foreign handlers, own hook never matched, only the exact legacy caffeinate matched |
 | `RecordedSequenceTests` | Replays 15 sanitized event sequences recorded live (Desktop and CLI) through the parser and state machine with invariants (never Complete while background work or a wakeup is reported, never Error without `StopFailure`) and the expected labels |
 
 ## Integration tests (`scripts/integration-test.sh`, 65 checks)
@@ -85,6 +86,22 @@ bundle moved to the Trash, and the real settings file untouched.
   `--close-probe` instead changes the menu bar label width about 40 times with the panel open,
   brings the Finder to the front, then waits for one click outside the panel (see
   ARCHITECTURE.md, "Menu bar panel closing").
+
+## Power Guard integration (`scripts/power-guard-test.sh`, 44 checks)
+
+Runs the real `claude-power-guard daemon` and `claude-status-hook` with an isolated state
+root and a distinct assertion name, and checks **real IOKit assertions in `pmset -g
+assertions`** (type, name and owning PID): idle → none; prompt → display + system owned by
+the daemon; Stop → held during grace, released after; Stop with a running background task →
+held past grace until a later Stop reports none; missing `background_tasks` → bounded hold;
+two concurrent sessions → one set of assertions; duplicate Stop; Claude process killed
+(SIGKILL, no Stop / SessionEnd) → released; `run` and `lease acquire --pid/--ttl` (process
+exit, TTL expiry and pruning); manual hold with expiry and release; disable / enable; a
+wakeup two hours away → system-only; SessionEnd; daemon SIGKILL → macOS drops the
+assertions at once and `verify` fails; restart re-acquires; SIGTERM → released and state
+`stopped`; restart within grace keeps holding; an unrelated `caffeinate -di` is untouched
+and keeps its assertions; state modes 0700/0600; log without prompts or session ids; hook
+still silent.
 
 ## Real-world acceptance
 
