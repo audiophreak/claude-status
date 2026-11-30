@@ -39,8 +39,20 @@ final class PowerGuardModel: ObservableObject {
     }
 
     /// Fresh values for a view that is visible and ticking (re-read at most once a second).
+    /// Called during view evaluation, so it never publishes synchronously: a meaningful change
+    /// is published on the next main-queue turn.
     func current(now: Double) -> PowerGuardReport? {
-        if !isPreview && now - latestAt >= 1 { refresh() }
+        if !isPreview && now - latestAt >= 1 {
+            let r = PowerGuardReport.read(paths: paths)
+            latest = r
+            latestAt = r.now
+            if r.signature != report?.signature {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let l = self.latest, l.signature != self.report?.signature else { return }
+                    self.report = l
+                }
+            }
+        }
         return latest ?? report
     }
 
