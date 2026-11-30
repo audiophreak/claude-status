@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Build, install and activate Claude Status. Idempotent; no sudo.
-# usage: scripts/install.sh [--skip-build] [--no-launch] [--no-login-item] [--no-hooks]
+# usage: scripts/install.sh [--skip-build] [--no-launch] [--no-login-item] [--no-hooks] [--no-power-guard]
 source "$(dirname "$0")/lib.sh"
 require_prereqs
 
-SKIP_BUILD=0 LAUNCH=1 LOGIN=1 HOOKS=1
+SKIP_BUILD=0 LAUNCH=1 LOGIN=1 HOOKS=1 POWER=1
 for a in "$@"; do
   case "$a" in
     --skip-build) SKIP_BUILD=1 ;;
     --no-launch) LAUNCH=0 ;;
     --no-login-item) LOGIN=0 ;;
     --no-hooks) HOOKS=0 ;;
+    --no-power-guard) POWER=0 ;;
     *) die "unknown option $a" ;;
   esac
 done
@@ -47,7 +48,13 @@ if [[ $HOOKS == 1 ]]; then
   ctl verify-hooks
 fi
 
-# 4. Launch (+ login item via SMAppService, registered by the app itself).
+# 4. Power Guard service (per-user launchd agent; restarts itself when its helper changes).
+if [[ $POWER == 1 ]]; then
+  info "installing the Power Guard launch agent"
+  ctl install-power-guard || warn "Power Guard did not report a running, verified state (see: claude-power-guard status)"
+fi
+
+# 5. Launch (+ login item via SMAppService, registered by the app itself).
 if [[ $LAUNCH == 1 ]]; then
   if [[ $LOGIN == 1 ]]; then
     open -a "$INSTALL_APP" --args --register-login-item
@@ -58,7 +65,7 @@ if [[ $LAUNCH == 1 ]]; then
   app_running && info "Claude Status is running" || warn "Claude Status did not start"
 fi
 
-# 5. Health.
+# 6. Health.
 ctl diagnose || true
 cat <<EOF
 
@@ -66,5 +73,6 @@ Installed Claude Status $VERSION.
   app:        $INSTALL_APP
   helpers:    $BIN_DIR
   diagnose:   scripts/diagnose.sh
+  power:      "$BIN_DIR/claude-power-guard" status
   uninstall:  scripts/uninstall.sh   (add --purge-state to delete history)
 EOF

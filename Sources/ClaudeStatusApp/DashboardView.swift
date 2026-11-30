@@ -154,6 +154,8 @@ struct DashboardView: View {
                 Divider()
                 healthSection
                 Divider()
+                PowerGuardSection(power: model.power, visible: visible)
+                Divider()
                 footer
             }
             .reportHeight(ChromeHeightKey.self)

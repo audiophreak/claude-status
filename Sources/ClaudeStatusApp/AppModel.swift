@@ -78,6 +78,8 @@ final class AppModel: ObservableObject {
     private var tick = 0
     private var isPreview = false
     let notifier = Notifier()
+    /// Power Guard status and controls (separate observable: see PowerGuardModel).
+    private(set) lazy var power = PowerGuardModel(paths: paths)
     private var observers: [NSObjectProtocol] = []
 
     private var defaults: UserDefaults { .standard }
@@ -97,6 +99,7 @@ final class AppModel: ObservableObject {
     func start() {
         try? paths.ensureDirectories()
         refreshInstalledHelpersIfOutdated()
+        power.start()
         watcher = DirectoryWatcher(url: paths.sessionsDir) { [weak self] in
             Task { @MainActor in self?.scheduleReload() }
         }
@@ -119,6 +122,7 @@ final class AppModel: ObservableObject {
                 self?.watcher?.start()
                 self?.reload()
                 self?.refreshHealth()
+                self?.power.refresh()
             }
         })
         reload()
@@ -225,6 +229,7 @@ final class AppModel: ObservableObject {
         applyRetention()
         reload()
         if tick % 2 == 0 { refreshHealth() }
+        power.refresh()
         if defaults.bool(forKey: PrefKey.showElapsed) && counts.working > 0 { elapsedTick &+= 1 }
         if !(watcher?.isActive ?? false) { watcher?.start(); watcherActive = watcher?.isActive ?? false }
     }
@@ -329,8 +334,10 @@ final class AppModel: ObservableObject {
     var hiddenCount: Int { sessions.filter { $0.dismissed && !$0.ended }.count }
 
     /// Snapshot rendering only: display the given records without touching the store.
-    func loadPreview(records: [SessionRecord], unobserved: [DetectedProcess] = [], health: MonitoringHealth?, now: Double) {
+    func loadPreview(records: [SessionRecord], unobserved: [DetectedProcess] = [], health: MonitoringHealth?, now: Double,
+                     power powerReport: PowerGuardReport? = nil) {
         isPreview = true
+        if let powerReport { power.loadPreview(powerReport) }
         let evaluated = Presentation.sorted(records.map { Presentation.evaluate($0, now: now, alive: nil, lastWake: nil) }
             + Presentation.unobservedSessions(unobserved, now: now) { cwd in
                 ProjectInfo(repoRoot: cwd, repoName: (cwd as NSString).lastPathComponent, worktreeName: nil)

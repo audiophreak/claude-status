@@ -20,6 +20,33 @@ ports, sends no telemetry and uses no cloud service. It needs no Accessibility, 
 Recording, Full Disk Access or administrator privileges, and does not modify the Claude
 Desktop bundle or use private APIs.
 
+## Power Guard and physical security
+
+The Power Guard (from 1.2.0) prevents idle display and system sleep while Claude Code works.
+**While it holds the display, the screen saver and the idle screen lock do not start, so an
+unattended Mac stays unlocked** during automated work and for the grace period (120 s)
+after it. Anyone with physical access has the user's session, including running agents and
+terminals. Mitigations and boundaries:
+
+- Lock the screen manually when you step away. Manual lock, lid close, Sleep and Hot
+  Corners always work. Only *idle* sleep is prevented.
+- It never changes screen-lock or password settings, never bypasses MDM, never simulates
+  keyboard or mouse input (no `UserIsActive` assertion), never wakes a sleeping display and
+  never unlocks a locked Mac.
+- Holds are bounded: interrupted, stale, ended and exited sessions release; background
+  reports expire after 6 h; leases after their TTL (at most 7 days); missing metadata after
+  15 min. A manual hold is the only open-ended hold, and you set it explicitly.
+- Turn off **Also keep the display awake** (`preventDisplaySleep false`) to keep only the
+  Mac awake and let the display lock normally. Pause or remove the service at any time.
+
+Service security: per-user launchd agent with no root and no entitlements. It creates and
+releases only its own assertions (released by macOS if it exits; a watchdog timeout if it
+hangs) and never signals other processes. Control goes only through user-only files
+(directory 0700, files 0600, atomic writes, `O_NOFOLLOW`, size limits). Lease labels are
+reduced to tokens, lease PIDs must belong to the same user, and lease and Claude processes
+are identified by PID plus start time. Its log and state contain no prompts, paths, project
+names, commands or full session ids.
+
 ## Threat model
 
 | Input | Trust | Controls |
@@ -27,6 +54,7 @@ Desktop bundle or use private APIs.
 | Hook payload (stdin JSON from Claude Code) | Untrusted | Bounded read (4 MiB retained, remainder drained), `JSONSerialization` only, strict allow-list of fields, session-ID charset `[A-Za-z0-9_-]{1,128}` (no path traversal), token validation for enums/tool IDs, absolute-path validation without control characters for `cwd`. Invalid optional fields are dropped; invalid required fields reject the event. |
 | Hook environment | Semi-trusted | Only `HOME`, `CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_CODE_DESKTOP_APP_VERSION`, `CLAUDE_PROJECT_DIR`, `CLAUDE_PID` (validated against a same-user `claude` process) and `CLAUDE_STATUS_HOME` (absolute path, tests only) are read. |
 | Session records on disk | Untrusted on read | Size-bounded, `O_NOFOLLOW`, schema- and ID-checked; corrupt records are ignored by the app and replaced by the next event. |
+| Power Guard control files (`power/`) | User-owned, untrusted on read | 0700 directories, 0600 files, `O_NOFOLLOW`, 64 KiB read limit, schema/UUID checks, clamped configuration, invalid lease files removed by exact name |
 | `~/.claude/settings.json` | User data | Edited only through `HookConfigurator` (used by `claude-status-ctl` and, after an explicit confirmation, by the app's hook setup/removal), with the safeguards below. Otherwise read-only. |
 
 Nothing derived from a payload is ever executed or passed to a shell. The hook never writes

@@ -61,6 +61,7 @@ struct PreferencesView: View {
                 Text("Adds or removes only Claude Status entries in ~/.claude/settings.json. A backup is written before every change.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            PowerGuardPreferences(power: model.power)
             Section("About") {
                 LabeledContent("Version", value: ClaudeStatusVersion.current)
                 LabeledContent("State folder", value: (model.paths.root.path as NSString).abbreviatingWithTildeInPath)

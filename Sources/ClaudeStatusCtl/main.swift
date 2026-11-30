@@ -26,6 +26,15 @@ commands:
   clear-finished     Remove finished sessions (hidden while their process still runs)
   purge-state        --yes: delete session records and logs (keeps settings backups unless --include-backups)
 
+power guard:
+  install-power-guard    Install/refresh the launchd agent for claude-power-guard (--no-load: plist only)
+  uninstall-power-guard  Unload and remove the launchd agent (releases its assertions)
+  power-guard-status     Power Guard state and independent assertion verification (--json)
+  audit-keepawake        List superseded keep-awake hooks and their caffeinate processes
+  migrate-keepawake      Remove superseded keep-awake hooks (only after the Power Guard is verified
+                         running) and stop their caffeinate processes; records what was removed
+  restore-keepawake      --record FILE: put removed keep-awake hooks back (rollback)
+
 options:
   --settings PATH    Settings file (default ~/.claude/settings.json)
   --hook-path PATH   Hook executable path to register (default: installed location)
@@ -225,6 +234,8 @@ case "diagnose":
         for p in procs {
             print("    pid \(p.pid)  \(p.client.label.padding(toLength: 7, withPad: " ", startingAt: 0))  session \(mapping(p))")
         }
+        let pg = PowerGuardReport.read(paths: paths)
+        print("  power guard:       \(pg.headline) [\(pg.health.rawValue)] · \(pg.verificationText)")
         for p in h.problems { print("  problem: \(p)") }
         if !unobserved.isEmpty {
             print("  note: an unobserved session is shown as Unknown until it fires its next hook event")
@@ -330,6 +341,85 @@ case "purge-state":
     }
     if unlink(paths.installManifest.path) == 0 { removed += 1 }
     print("Removed \(removed) Claude Status state file(s).")
+
+case "install-power-guard":
+    let exe = paths.powerGuardExecutable
+    guard FileManager.default.isExecutableFile(atPath: exe.path) else {
+        fail("\(exe.path) is missing; install helpers first (install-helpers --from DIR)")
+    }
+    do {
+        let r = try LaunchAgent.install(executable: exe.path, load: !flag("--no-load"), dryRun: flag("--dry-run"))
+        print(r.message)
+        if flag("--dry-run") || flag("--no-load") || !LaunchAgent.mayControlLaunchd(home: ClaudePaths.home()) { exit(0) }
+        // Wait for the daemon to publish a fresh, verified state.
+        var report = PowerGuardReport.read(paths: paths)
+        for _ in 0..<40 where !(report.daemonRunning && report.fresh) {
+            usleep(250_000)
+            report = PowerGuardReport.read(paths: paths)
+        }
+        print("power guard: \(report.headline) [\(report.health.rawValue)]")
+        exit(report.daemonRunning && report.fresh ? 0 : 1)
+    } catch { fail("\(error)") }
+
+case "uninstall-power-guard":
+    do { print(try LaunchAgent.uninstall(dryRun: flag("--dry-run"))) } catch { fail("\(error)") }
+
+case "power-guard-status":
+    let r = PowerGuardReport.read(paths: paths)
+    if flag("--json") {
+        let obj: [String: Any] = ["health": r.health.rawValue, "daemonRunning": r.daemonRunning, "fresh": r.fresh,
+                                  "agentInstalled": r.agentInstalled, "intendedLevel": r.intendedLevel.rawValue,
+                                  "verifiedLevel": r.verifiedLevel.rawValue, "problems": r.problems]
+        print(String(decoding: try! JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
+    } else {
+        print(r.diagnostics())
+    }
+    exit(r.health == .error ? 1 : 0)
+
+case "audit-keepawake":
+    let legacy = LegacyKeepAwake(configurator: configurator, paths: paths)
+    do {
+        let entries = try legacy.audit()
+        print("superseded keep-awake hook handlers in \(settingsURL.path): \(entries.count)")
+        for e in entries { print("  \(e.event)\(e.matcher.map { " [\($0)]" } ?? "")") }
+    } catch { fail("\(error)") }
+    let procs = LegacyKeepAwake.scanProcesses()
+    print("keep-awake PID files: \(procs.count); live legacy caffeinate processes: \(procs.filter(\.isLegacyCaffeinate).count)")
+    for p in procs where p.isLegacyCaffeinate { print("  pid \(p.pid ?? 0)  /usr/bin/caffeinate -diu -t 14400") }
+
+case "migrate-keepawake":
+    let dry = flag("--dry-run")
+    let report = PowerGuardReport.read(paths: paths)
+    if !dry && !flag("--skip-power-guard-check") {
+        guard report.daemonRunning, report.fresh, report.verifiedLevel == report.intendedLevel else {
+            fail("refusing: the Power Guard must be running with verified assertions before the old keep-awake hooks are removed (\(report.headline))")
+        }
+    }
+    let legacy = LegacyKeepAwake(configurator: configurator, paths: paths)
+    for attempt in 1...3 {
+        do {
+            if let rec = try legacy.remove(dryRun: dry) {
+                print("\(dry ? "Would remove" : "Removed") \(rec.entries.count) superseded keep-awake handler(s): \(rec.entries.map(\.event).joined(separator: ", "))")
+                if let b = rec.backupPath { print("  backup: \(b)") }
+            } else {
+                print("No superseded keep-awake hooks registered.")
+            }
+            break
+        } catch ConfigError.concurrentModification {
+            if attempt == 3 { fail("settings kept changing; nothing was written") }
+            usleep(300_000)
+        } catch { fail("\(error)") }
+    }
+    let r = LegacyKeepAwake.cleanUpProcesses(dryRun: dry)
+    print("\(dry ? "Would stop" : "Stopped") \(r.terminated) legacy caffeinate process(es); \(dry ? "would remove" : "removed") \(r.filesRemoved) PID file(s). Other caffeinate processes are never touched.")
+
+case "restore-keepawake":
+    guard let f = option("--record") else { fail("--record FILE required (power/migrations/legacy-keepawake-removed.*.json)", code: 64) }
+    do {
+        let rec = try LegacyKeepAwake.loadRecord(absURL(f))
+        let n = try LegacyKeepAwake(configurator: configurator, paths: paths).restore(rec, dryRun: flag("--dry-run"))
+        print("\(flag("--dry-run") ? "Would restore" : "Restored") \(n) keep-awake handler(s).")
+    } catch { fail("\(error)") }
 
 case "-h", "--help", "help":
     print(usage)

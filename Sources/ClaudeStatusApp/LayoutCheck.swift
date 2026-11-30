@@ -104,7 +104,7 @@ enum LayoutCheck {
 
         func load(_ n: Int, warning: Bool = false, resizeWindow: Bool = true) -> Measure {
             let now = Date().timeIntervalSince1970
-            model.loadPreview(records: LayoutCheck.sessions(n, now: now), health: LayoutCheck.health(now: now, warning: warning), now: now)
+            model.loadPreview(records: LayoutCheck.sessions(n, now: now), health: LayoutCheck.health(now: now, warning: warning), now: now, power: .demo(now: now))
             return settle(resizeWindow: resizeWindow)
         }
 
@@ -194,7 +194,9 @@ enum LayoutCheck {
                       m.height >= min(limit, heights[24]!) - 2 || m.height <= floorHeight + 1, "panel \(Int(m.height)) pt")
                 let few = h.load(2)
                 check("\(tag) 2 sessions, \(Int(available)) pt available: no scrolling when they fit",
-                      few.height > limit ? few.scrolls : !few.scrolls, "panel \(Int(few.height)) pt")
+                      // Decided by the natural height: the capped panel height equals the limit
+                      // exactly when the content does not fit.
+                      heights[2]! > limit ? few.scrolls : !few.scrolls, "panel \(Int(few.height)) pt, natural \(Int(heights[2]!)) pt")
                 h.close()
             }
         }

@@ -12,7 +12,8 @@ execution state of local Claude Code sessions (Claude Desktop's **Code** tab and
 | Hook | `Sources/ClaudeStatusHook` → `claude-status-hook` | Run by Claude Code for every registered event. Reads the JSON payload on stdin, applies it to the session's record, exits 0, prints nothing. |
 | Control CLI | `Sources/ClaudeStatusCtl` → `claude-status-ctl` | Install helpers, install / uninstall / verify hooks, verify preservation, diagnostics, session listing, state purge. |
 | App | `Sources/ClaudeStatusApp` → `Claude Status.app` | `MenuBarExtra` indicator + dashboard, preferences window, hook setup/removal (with confirmation), optional notifications, login item. Bundles the two helpers in `Contents/Helpers`. |
-| Scripts | `scripts/` | Build, test, install, update, diagnose, uninstall, acceptance tests. |
+| Power Guard | `Sources/ClaudeStatusPowerGuard` → `claude-power-guard` | launchd-supervised service that holds IOKit idle-sleep assertions while the session store (evaluated by `Presentation`), leases or a manual hold say work is running; plus its control commands. Policy, engine and store live in Core (`PowerPolicy`, `PowerGuardEngine`, `PowerControl`). See [POWER_GUARD.md](POWER_GUARD.md). |
+| Scripts | `scripts/` | Build, test, install, update, diagnose, uninstall, deploy, acceptance tests. |
 
 ```mermaid
 flowchart LR

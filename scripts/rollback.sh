@@ -46,6 +46,14 @@ TARGET_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Conten
 CURRENT_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INSTALL_APP/Contents/Info.plist" 2>/dev/null || echo none)"
 info "switching Claude Status $CURRENT_VERSION -> $TARGET_VERSION"
 
+# A target without the Power Guard (before 1.2.0): remove the service with the current ctl
+# while it is still installed. A target with it reinstalls it below.
+TARGET_HAS_POWER=0
+[[ -x "$APP/Contents/Helpers/claude-power-guard" ]] && TARGET_HAS_POWER=1
+if [[ $TARGET_HAS_POWER == 0 && -x "$CTL" ]]; then
+  ctl uninstall-power-guard || warn "could not remove the Power Guard launch agent"
+fi
+
 quit_app
 mkdir -p "$HOME/Applications"
 STAGED="$HOME/Applications/.$APP_NAME.app.new-$$"
@@ -58,6 +66,11 @@ mv "$STAGED" "$INSTALL_APP"
 "$INSTALL_APP/Contents/MacOS/ClaudeStatus" --setup-hooks || die "hook setup by $TARGET_VERSION failed"
 cmp -s "$INSTALL_APP/Contents/Helpers/claude-status-hook" "$BIN_DIR/claude-status-hook" || die "helpers were not replaced"
 ctl verify-hooks
+if [[ $TARGET_HAS_POWER == 1 ]]; then
+  ctl install-power-guard || warn "Power Guard did not report a running, verified state"
+elif [[ -f "$BIN_DIR/claude-power-guard" && ! -L "$BIN_DIR/claude-power-guard" ]]; then
+  rm -f "$BIN_DIR/claude-power-guard"
+fi
 ctl selftest >/dev/null || warn "self-test of the $TARGET_VERSION hook reported failures (run: claude-status-ctl selftest)"
 
 if [[ $LAUNCH == 1 ]]; then

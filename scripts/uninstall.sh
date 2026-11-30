@@ -27,22 +27,25 @@ else
   exit 1
 fi
 
-# 2. Login item (only the app itself can unregister SMAppService.mainApp).
+# 2. Power Guard service first: unloading it releases its power assertions.
+ctl uninstall-power-guard || warn "Power Guard launch agent could not be removed"
+
+# 3. Login item (only the app itself can unregister SMAppService.mainApp).
 if [[ $LOGIN == 1 && -x "$INSTALL_APP/Contents/MacOS/ClaudeStatus" ]]; then
   quit_app
   "$INSTALL_APP/Contents/MacOS/ClaudeStatus" --unregister-login-item || warn "login item unregister failed"
 fi
 quit_app
 
-# 3. Optional state purge (needs ctl, before helpers are removed).
+# 4. Optional state purge (needs ctl, before helpers are removed).
 if [[ $PURGE == 1 ]]; then
   if [[ $PURGE_BACKUPS == 1 ]]; then ctl purge-state --yes --include-backups; else ctl purge-state --yes; fi
   defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
 fi
 
-# 4. App bundle (to Trash) and helpers (exact files only).
+# 5. App bundle (to Trash) and helpers (exact files only).
 trash_path "$INSTALL_APP"
-for tool in claude-status-hook claude-status-ctl; do
+for tool in claude-status-hook claude-status-ctl claude-power-guard; do
   if [[ -f "$BIN_DIR/$tool" && ! -L "$BIN_DIR/$tool" ]]; then rm -f "$BIN_DIR/$tool"; fi
 done
 rmdir "$BIN_DIR" 2>/dev/null || true

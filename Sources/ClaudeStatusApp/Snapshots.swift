@@ -65,7 +65,7 @@ enum Snapshots {
             let appearance = NSAppearance(named: name)!
             let model = AppModel()
             model.loadPreview(records: demoSessions(now: now), unobserved: demoUnobserved(now: now),
-                              health: demoHealth(now: now), now: now)
+                              health: demoHealth(now: now), now: now, power: .demo(now: now))
 
             capture(DashboardView(model: model).environment(\.dashboardAvailableHeight, 1000).environment(\.dashboardFitsWindow, false).background(.regularMaterial), appearance: appearance,
                     to: dir.appendingPathComponent("dashboard-\(suffix).png"))
@@ -122,7 +122,7 @@ enum Snapshots {
         default: add(state, 0)
         }
         let m = AppModel()
-        m.loadPreview(records: recs, health: nil, now: now)
+        m.loadPreview(records: recs, health: nil, now: now, power: .demo(now: now))
         return m
     }
 

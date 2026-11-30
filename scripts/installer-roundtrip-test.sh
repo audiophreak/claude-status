@@ -15,6 +15,8 @@ sha() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 
 REAL_SETTINGS="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')/.claude/settings.json"
 real_before="$(sha "$REAL_SETTINGS")"
+REAL_PLIST="$(dirname "$(dirname "$REAL_SETTINGS")")/Library/LaunchAgents/io.github.audiophreak.ClaudeStatus.PowerGuard.plist"
+real_plist_before="$(sha "$REAL_PLIST")"
 
 FAKE="$(mktemp -d "${TMPDIR:-/tmp}/claude-status-home.XXXXXX")"
 cleanup() { case "$FAKE" in "${TMPDIR:-/tmp}"/claude-status-home.*) rm -r "$FAKE" ;; esac; }
@@ -35,6 +37,10 @@ check "install.sh exits 0" test $? = 0
 check "app bundle installed and signature valid" codesign --verify --strict "$F_APP"
 check "helpers installed and executable" test -x "$F_ROOT/bin/claude-status-hook" -a -x "$F_ROOT/bin/claude-status-ctl"
 check "hooks registered and healthy" F_CTL verify-hooks
+F_PLIST="$FAKE/Library/LaunchAgents/io.github.audiophreak.ClaudeStatus.PowerGuard.plist"
+check "power guard helper installed" test -x "$F_ROOT/bin/claude-power-guard"
+check "power guard launch agent plist written in the isolated HOME" plutil -lint "$F_PLIST"
+check "launch agent runs the installed helper" bash -c "[[ \"\$(plutil -extract ProgramArguments.0 raw '$F_PLIST')\" -ef '$F_ROOT/bin/claude-power-guard' ]]"
 check "unrelated settings and hooks preserved" F_CTL verify-preserved --backup "$REPO_ROOT/Tests/Fixtures/settings/existing-hooks.json"
 check "settings mode stays 600" test "$(stat -f %Lp "$FAKE/.claude/settings.json")" = 600
 check "pre-install backup equals original bytes" bash -c "f=\$(ls \"$F_ROOT/backups/\"*.install.*.bak | head -1); [ \"\$(shasum -a 256 \"\$f\" | cut -d' ' -f1)\" = '$orig' ]"
@@ -51,7 +57,8 @@ run "$REPO_ROOT/scripts/uninstall.sh" --keep-login-item > "$FAKE/uninstall.log" 
 check "uninstall.sh exits 0" test $? = 0
 check "settings restored byte-identical" test "$(sha "$FAKE/.claude/settings.json")" = "$orig"
 check "app bundle removed" test ! -e "$F_APP"
-check "helpers removed" test ! -e "$F_ROOT/bin/claude-status-hook" -a ! -e "$F_ROOT/bin/claude-status-ctl"
+check "helpers removed" test ! -e "$F_ROOT/bin/claude-status-hook" -a ! -e "$F_ROOT/bin/claude-status-ctl" -a ! -e "$F_ROOT/bin/claude-power-guard"
+check "power guard launch agent removed" test ! -e "$F_PLIST"
 check "state and backups kept without --purge-state" test -d "$F_ROOT/backups"
 
 echo "Install + uninstall --purge-backups"
@@ -79,6 +86,7 @@ check "app --remove-hooks restores original bytes" test "$(sha "$FAKE2/.claude/s
 
 echo "Isolation"
 check "real user settings untouched" test "$(sha "$REAL_SETTINGS")" = "$real_before"
+check "real launch agent untouched" test "$(sha "$REAL_PLIST")" = "$real_plist_before"
 
 echo
 echo "Installer round trip: $PASS passed, $FAIL failed"
