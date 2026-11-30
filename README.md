@@ -68,8 +68,8 @@ through the same view and sizing code as the menu bar panel. The real panel is c
 - **macOS:** 14 Sonoma or later (deployment target). CI builds and tests on macOS 15; real-world
   acceptance testing was done on macOS 27.2.
 - **Claude Code:** a version with lifecycle hooks, including `StopFailure` and
-  `PermissionRequest`. Verified with Claude Code CLI 2.1.325 and the Claude Code build bundled
-  with Claude Desktop (2.1.330).
+  `PermissionRequest`. Verified with Claude Code CLI 2.1.325 / 2.1.326 and the Claude Code
+  build bundled with Claude Desktop (2.1.330).
 
 | Interface | Status (1.1.0) | Evidence |
 |---|---|---|
@@ -325,6 +325,10 @@ confidence or *last reported*, never as a fabricated state.
   harness (it never approves prompts; one approval by a person was observed), MCP elicitation
   dialogs, agent teams, real system sleep during a test run (wake handling is covered by tests
   and by the kernel wake time), logout/login.
+- **Power Guard** cannot see interrupts either: after Esc or Stop a foreground turn keeps
+  the Mac awake until the next event, `idle_prompt` or the staleness limit. Detached
+  processes need a lease. Lid close, explicit Sleep and low battery still sleep the Mac.
+  See [docs/POWER_GUARD.md](docs/POWER_GUARD.md#limitations).
 - **No notarization.** Downloads need the one-time *Open Anyway* approval described above, or
   build from source.
 
