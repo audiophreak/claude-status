@@ -42,7 +42,7 @@ audit() {
   [[ -x "$PG_BIN" ]] && { "$PG_BIN" status || true; }
   echo "  pmset (Claude / caffeinate owners):"
   pmset -g assertions | grep -E 'Claude Power Guard|caffeinate|NoIdleSleepAssertion' | sed 's/^/    /' || echo "    none"
-  echo "  snapshots: $(ls -1 "$SNAP_ROOT" 2>/dev/null | wc -l | tr -d ' ') in $SNAP_ROOT"
+  echo "  snapshots: $(ls -1 "$SNAP_ROOT" 2>/dev/null | wc -l | tr -d ' ' || true) in $SNAP_ROOT"
 }
 
 preview() {
@@ -97,9 +97,9 @@ apply() {
   "$PG_BIN" verify
   info "replacing the superseded keep-awake hooks"
   local before after
-  before="$(ls -1 "$STATE_ROOT/power/migrations" 2>/dev/null | sort | tail -1)"
+  before="$(ls -1 "$STATE_ROOT/power/migrations" 2>/dev/null | sort | tail -1 || true)"
   ctl migrate-keepawake
-  after="$(ls -1 "$STATE_ROOT/power/migrations" 2>/dev/null | sort | tail -1)"
+  after="$(ls -1 "$STATE_ROOT/power/migrations" 2>/dev/null | sort | tail -1 || true)"
   if [[ -n "$after" && "$after" != "$before" ]]; then
     echo "$STATE_ROOT/power/migrations/$after" > "$snap/migration-record"
   fi
@@ -110,7 +110,7 @@ apply() {
 
 rollback() {
   local snap="${1:-}"
-  [[ -n "$snap" ]] || snap="$SNAP_ROOT/$(ls -1 "$SNAP_ROOT" 2>/dev/null | sort | tail -1)"
+  [[ -n "$snap" ]] || snap="$SNAP_ROOT/$(ls -1 "$SNAP_ROOT" 2>/dev/null | sort | tail -1 || true)"
   [[ -d "$snap" && -f "$snap/manifest" ]] || die "no snapshot found (looked for $snap)"
   case "$snap" in "$SNAP_ROOT"/2*) ;; *) die "unexpected snapshot path: $snap" ;; esac
   info "rolling back to snapshot $(basename "$snap") ($(grep from_version "$snap/manifest"))"
