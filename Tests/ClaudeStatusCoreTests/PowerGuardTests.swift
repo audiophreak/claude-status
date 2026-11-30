@@ -114,6 +114,18 @@ final class PowerPolicyTests: TempDirTestCase {
         XCTAssertNil(level(r, now: 20 + cfg.subagentActivityWindowSeconds + 1))
     }
 
+    func testLaterEmptyBackgroundReportSupersedesSubagentActivity() {
+        // Live sequence (CLI 2.1.326): background subagent's tool events, then the parent's
+        // Stop with an empty registry. Nothing is running any more: release at once.
+        let sub = BackgroundTaskInfo(id: "a1", type: "subagent", status: "running")
+        var r = apply([ev(.userPromptSubmit, t: 2), stop(5, [sub])])
+        r = apply([ev(.preToolUse, t: 30, agent: "agent-1", tool: "Bash", toolUseId: "x"),
+                   ev(.postToolUse, t: 31, agent: "agent-1", tool: "Bash", toolUseId: "x")], from: r)
+        XCTAssertEqual(level(r, now: 31), .full)
+        r = apply([ev(.userPromptSubmit, t: 32), stop(33, [])], from: r)
+        XCTAssertNil(level(r, now: 34))
+    }
+
     // MARK: Decision, grace, leases, manual hold
 
     func testGracePeriodAfterLastWorkload() {

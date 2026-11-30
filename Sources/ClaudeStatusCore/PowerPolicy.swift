@@ -94,8 +94,13 @@ public enum PowerPolicy {
         let ref = "session:" + String(r.sessionId.prefix(8))
         let client = r.client == .unknown ? nil : r.client.rawValue
         let bgCount = r.activeBackground?.count ?? 0
+        // Subagent events count only when they are newer than the latest background report:
+        // a later Stop / SubagentStop that reports the registry (for example empty) supersedes
+        // them. Observed live: a background subagent's last tool events arrive a second or two
+        // before the parent's Stop with `background_tasks: []`.
         let subagentRecent: Bool = {
             guard let t = r.backgroundActivityAt, config.subagentActivityWindowSeconds > 0 else { return false }
+            if let reported = r.backgroundReportedAt, reported >= t { return false }
             return now - t >= -5 && now - t < config.subagentActivityWindowSeconds
         }()
         func backgroundFresh() -> Bool {
