@@ -50,7 +50,8 @@ final class PowerGuardModel: ObservableObject {
         report = r
     }
 
-    var config: PowerGuardConfig { control.loadConfig().config }
+    /// Snapshots and layout checks show defaults, never this Mac's configuration.
+    var config: PowerGuardConfig { isPreview ? PowerGuardConfig() : control.loadConfig().config }
 
     // MARK: Actions (each writes one control file; the service reacts within a second)
 
@@ -304,7 +305,7 @@ struct PowerGuardPreferences: View {
         case .notInstalled: return "Not installed"
         case .error: return r.daemonRunning ? "Running, problem detected" : "Not running"
         case .warning: return "Running (warning)"
-        case .ok: return "Running · \(r.verificationText.lowercased())"
+        case .ok: return r.verifiedLevel == .none ? "Running · nothing held" : "Running · verified with macOS"
         }
     }
 
