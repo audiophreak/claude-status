@@ -37,7 +37,7 @@ T0 = time.time()
 def log(m): print("%7.1fs %s" % (time.time() - T0, m), flush=True)
 def check(sc, name, cond, detail=""):
     results.append({"scenario": sc, "check": name, "status": "PASS" if cond else "FAIL", "detail": str(detail)})
-    log("  %s  [%s] %s%s" % ("PASS" if cond else "FAIL", sc, name, (" — %s" % detail) if detail != "" else ""))
+    log("  %s  [%s] %s%s" % ("PASS" if cond else "FAIL", sc, name, (" — %s" % (detail,)) if detail != "" else ""))
 
 def status():
     try:
