@@ -82,10 +82,11 @@ sleep and lock). Every rule applies only while the session's Claude process is a
 
 | Situation | Holds | Ends |
 |---|---|---|
-| Foreground turn running | full | `Stop` / `StopFailure` / interrupt / process exit; or no hook event for 20 min (no tool running), 60 min (only Bash running), 2 h (another tool running): the same staleness limits the dashboard uses |
+| Foreground turn running | full | `Stop` / `StopFailure` / reported interrupt / process exit; or no hook event for 20 min (no tool running), 60 min (only Bash running), 2 h (another tool running): the same staleness limits the dashboard uses |
+| Foreground turn with only Bash in flight, no hook event for 30 s, and **no live process started during the turn under the Claude process** | nothing | Esc / Stop cancelled the command, which Claude Code does not report. The command's shell (a child of the Claude process) is gone. |
 | `Stop` with `background_tasks` still running (shell, subagent, monitor, workflow, teammate) | full | the next `Stop` reports them finished, the process exits, or the report is older than `backgroundMaxReportAgeSeconds` (6 h) |
 | `Stop` **without** a `background_tasks` field (metadata missing: registry unreachable or an old Claude Code) | full | `unreportedBackgroundHoldSeconds` (15 min) after the turn. An explicitly empty array holds nothing |
-| Subagent hook events (`agent_id`) after the main turn ended | full | 2 min after the last one |
+| Subagent hook events (`agent_id`) after the main turn ended | full | 2 min after the last one, or as soon as a later `Stop` / `SubagentStop` reports the background registry |
 | Waiting for approval or input, with background work or subagents running | full | as above |
 | Waiting for approval or input, nothing running | nothing (unless `holdWhileWaiting`) | |
 | One-shot wakeup due within 10 min (or up to 15 min overdue) | full | it fires (new turn) or becomes overdue |
@@ -145,6 +146,7 @@ bounded staleness limits.
 | `backgroundMaxReportAgeSeconds` | `21600` | 0 = no limit |
 | `unreportedBackgroundHoldSeconds` | `900` | |
 | `subagentActivityWindowSeconds` | `120` | |
+| `interruptedToolSeconds` | `30` | silence after which a Bash-only turn is checked for its processes; 0 = off |
 
 Values outside the range are clamped. An unreadable file means defaults, and the health
 status says so. Change settings with `claude-power-guard config set KEY VALUE`, or for the
@@ -282,9 +284,14 @@ Other paths:
 
 ## Limitations
 
-- **Interrupts are not reported** by Claude Code. After Esc or the Stop button, a
-  foreground turn keeps holding until the next event, `idle_prompt` (CLI, about 60 s), the
-  Desktop internal-agent signal, or the staleness limit (20 min without a tool).
+- **Interrupts are not reported** by Claude Code. Observed live (CLI 2.1.326): Esc during a
+  foreground Bash command produced no hook event at all for minutes. The Power Guard
+  detects that case from the processes. While only Bash is in flight, the hook has been
+  silent for 30 s, and no process started during the turn is still alive under the Claude
+  process, the hold ends (plus the grace period). Esc during text generation or during a
+  non-Bash tool leaves no such evidence. Those keep holding until the next event, the
+  Desktop internal-agent signal, or the staleness limit (20 min without a tool, 2 h with
+  another tool).
 - **Background tasks are reported at turn ends only.** If a background task exits and
   Claude does not resume, the hold lasts until the process exits or the report is 6 h old.
   Raise or remove that limit for longer runs, or use a lease.

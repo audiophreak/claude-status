@@ -87,7 +87,7 @@ bundle moved to the Trash, and the real settings file untouched.
   brings the Finder to the front, then waits for one click outside the panel (see
   ARCHITECTURE.md, "Menu bar panel closing").
 
-## Power Guard integration (`scripts/power-guard-test.sh`, 44 checks)
+## Power Guard integration (`scripts/power-guard-test.sh`, 47 checks)
 
 Runs the real `claude-power-guard daemon` and `claude-status-hook` with an isolated state
 root and a distinct assertion name, and checks **real IOKit assertions in `pmset -g
@@ -95,7 +95,7 @@ assertions`** (type, name and owning PID): idle → none; prompt → display + s
 the daemon; Stop → held during grace, released after; Stop with a running background task →
 held past grace until a later Stop reports none; missing `background_tasks` → bounded hold;
 two concurrent sessions → one set of assertions; duplicate Stop; Claude process killed
-(SIGKILL, no Stop / SessionEnd) → released; `run` and `lease acquire --pid/--ttl` (process
+(SIGKILL, no Stop / SessionEnd) → released; a Bash command that ends without any hook event (Esc) → released once its process is gone, held while it runs; `run` and `lease acquire --pid/--ttl` (process
 exit, TTL expiry and pruning); manual hold with expiry and release; disable / enable; a
 wakeup two hours away → system-only; SessionEnd; daemon SIGKILL → macOS drops the
 assertions at once and `verify` fails; restart re-acquires; SIGTERM → released and state

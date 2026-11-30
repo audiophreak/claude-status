@@ -69,6 +69,7 @@ info "Power Guard integration test ($PG)"
 "$PG" config set graceSeconds 3 >/dev/null
 "$PG" config set reconcileSeconds 2 >/dev/null
 "$PG" config set unreportedBackgroundHoldSeconds 4 >/dev/null
+"$PG" config set interruptedToolSeconds 3 >/dev/null
 
 # An unrelated caffeinate that must survive everything below.
 caffeinate -di -t 900 & UNRELATED=$!
@@ -126,6 +127,23 @@ hook '{"session_id":"it-f","hook_event_name":"UserPromptSubmit","prompt":"x"}' "
 check "turn of a live process: held" until_true 3 held_full
 kill -9 "$FAKE_CLAUDE" 2>/dev/null || true; wait "$FAKE_CLAUDE" 2>/dev/null || true
 check "process killed: released after grace" until_true 12 held_none
+
+echo "-- tool interrupted with Esc (no hook event): detected from the command's processes"
+# A fake "claude" that starts a child "command" (sleep 6) on SIGUSR1, like a Bash tool call.
+printf '#include <unistd.h>\n#include <signal.h>\nstatic void h(int s){(void)s;if(fork()==0){sleep(6);_exit(0);}}\nint main(void){signal(SIGUSR1,h);for(;;)pause();}\n' > "$WORK/fake/claude2.c"
+mkdir -p "$WORK/fake2"
+cc -o "$WORK/fake2/claude" "$WORK/fake/claude2.c"
+"$WORK/fake2/claude" & FAKE2=$!
+STARTED_PIDS+=("$FAKE2")
+sleep 0.5
+hook '{"session_id":"it-i","hook_event_name":"UserPromptSubmit","prompt":"x"}' "$FAKE2"
+hook '{"session_id":"it-i","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"b1"}' "$FAKE2"
+sleep 1.2
+kill -USR1 "$FAKE2"
+check "Bash tool running: held" until_true 3 held_full
+sleep 3.5
+check "silent but the command's process is alive: still held" held_full
+check "command ended without any hook event (Esc): released after grace" until_true 15 held_none
 
 echo "-- leases"
 "$PG" run --label it-run -- sleep 4 &

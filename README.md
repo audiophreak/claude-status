@@ -325,8 +325,9 @@ confidence or *last reported*, never as a fabricated state.
   harness (it never approves prompts; one approval by a person was observed), MCP elicitation
   dialogs, agent teams, real system sleep during a test run (wake handling is covered by tests
   and by the kernel wake time), logout/login.
-- **Power Guard** cannot see interrupts either: after Esc or Stop a foreground turn keeps
-  the Mac awake until the next event, `idle_prompt` or the staleness limit. Detached
+- **Power Guard** cannot see interrupts either. Esc during a Bash command is detected from
+  the processes after about 30 s. After Esc during text generation or another tool, the
+  turn keeps the Mac awake until the next event or the staleness limit. Detached
   processes need a lease. Lid close, explicit Sleep and low battery still sleep the Mac.
   See [docs/POWER_GUARD.md](docs/POWER_GUARD.md#limitations).
 - **No notarization.** Downloads need the one-time *Open Anyway* approval described above, or

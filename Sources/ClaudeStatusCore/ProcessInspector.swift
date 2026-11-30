@@ -70,6 +70,31 @@ public enum ProcessInspector {
         return true
     }
 
+    /// Same-user descendants of `pid` (children, grandchildren, …; bounded depth and count).
+    public static func descendants(of root: Int32) -> [Info] {
+        let count = proc_listallpids(nil, 0)
+        guard count > 0 else { return [] }
+        var pids = [Int32](repeating: 0, count: Int(count) + 64)
+        let n = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.size))
+        guard n > 0 else { return [] }
+        let me = getuid()
+        var byParent: [Int32: [Info]] = [:]
+        for pid in pids.prefix(Int(n)) where pid > 1 {
+            guard let i = info(pid), i.uid == me else { continue }
+            byParent[i.ppid, default: []].append(i)
+        }
+        var out: [Info] = []
+        var frontier = [root]
+        var depth = 0
+        while !frontier.isEmpty && depth < 16 && out.count < 4096 {
+            var next: [Int32] = []
+            for p in frontier { for c in byParent[p] ?? [] { out.append(c); next.append(c.pid) } }
+            frontier = next
+            depth += 1
+        }
+        return out
+    }
+
     /// All same-user processes whose executable is named `claude`.
     public static func claudeProcesses() -> [Info] {
         let count = proc_listallpids(nil, 0)
