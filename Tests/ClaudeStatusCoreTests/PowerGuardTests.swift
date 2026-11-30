@@ -114,6 +114,27 @@ final class PowerPolicyTests: TempDirTestCase {
         XCTAssertNil(level(r, now: 20 + cfg.subagentActivityWindowSeconds + 1))
     }
 
+    func testUnreportedToolInterruptDetectedFromProcesses() {
+        // Esc during a foreground Bash tool fires no event (observed live, CLI 2.1.326).
+        var r = apply([ev(.userPromptSubmit, t: 2), ev(.preToolUse, t: 3, tool: "Bash", toolUseId: "b")])
+        r.pid = 4242
+        func cls(_ now: Double, _ alive: Bool?) -> PowerLevel? {
+            PowerPolicy.classify(view(r, now: now), now: now, config: cfg, toolProcessesAlive: alive)?.level
+        }
+        XCTAssertTrue(PowerPolicy.needsToolProcessCheck(view(r, now: 40), config: cfg))
+        XCTAssertNil(cls(40, false), "command's processes gone, silent for 37 s: interrupted")
+        XCTAssertEqual(cls(40, true), .full, "command still running")
+        XCTAssertEqual(cls(40, nil), .full, "not checked: keep holding")
+        XCTAssertFalse(PowerPolicy.needsToolProcessCheck(view(r, now: 10), config: cfg), "too early to tell")
+        XCTAssertEqual(cls(10, false), .full)
+        var mcp = apply([ev(.userPromptSubmit, t: 2), ev(.preToolUse, t: 3, tool: "mcp__x__y", toolUseId: "m")])
+        mcp.pid = 4242
+        XCTAssertFalse(PowerPolicy.needsToolProcessCheck(view(mcp, now: 40), config: cfg), "only Bash runs as a child process")
+        var noPid = r
+        noPid.pid = nil
+        XCTAssertFalse(PowerPolicy.needsToolProcessCheck(view(noPid, now: 40), config: cfg))
+    }
+
     func testLaterEmptyBackgroundReportSupersedesSubagentActivity() {
         // Live sequence (CLI 2.1.326): background subagent's tool events, then the parent's
         // Stop with an empty registry. Nothing is running any more: release at once.
@@ -205,10 +226,12 @@ final class PowerPolicyTests: TempDirTestCase {
 final class PowerGuardEngineTests: TempDirTestCase {
     var now: Double = 1_000_000
     var aliveMap: [Int32: Bool] = [:]
+    var toolProcesses: [Int32: Bool] = [:]
 
     func engine(_ backend: FakePowerAssertions) -> PowerGuardEngine {
         PowerGuardEngine(paths: paths, backend: backend, now: now, daemonPid: getpid(),
-                         alive: { [unowned self] pid, _ in self.aliveMap[pid] ?? true }, lastWake: { nil })
+                         alive: { [unowned self] pid, _ in self.aliveMap[pid] ?? true }, lastWake: { nil },
+                         hasDescendantSince: { [unowned self] pid, _ in self.toolProcesses[pid] ?? true })
     }
 
     func hook(_ e: HookEvent, pid: Int32 = 4242) {
@@ -219,6 +242,9 @@ final class PowerGuardEngineTests: TempDirTestCase {
 
     func payload(_ e: HookEvent) -> Data {
         var o: [String: Any] = ["session_id": e.sessionId, "hook_event_name": e.rawName]
+        if let t = e.toolName { o["tool_name"] = t }
+        if let u = e.toolUseId { o["tool_use_id"] = u }
+        if let c = e.cwd { o["cwd"] = c }
         if e.name == .stop {
             o["background_tasks"] = (e.backgroundTasks ?? []).map { ["id": $0.id, "type": $0.type, "status": $0.status] }
             o["session_crons"] = []
@@ -285,6 +311,17 @@ final class PowerGuardEngineTests: TempDirTestCase {
         let s = eng.reconcile(now: now + 2)
         XCTAssertEqual(s.workloadLevel, .none)
         XCTAssertEqual(eng.reconcile(now: now + 200).intendedLevel, .none)
+    }
+
+    func testInterruptedBashToolReleasesWhenItsProcessesAreGone() {
+        let fake = FakePowerAssertions()
+        let eng = engine(fake)
+        hook(ev(.userPromptSubmit, "s1", t: now), pid: 555)
+        hook(ev(.preToolUse, "s1", t: now + 1, tool: "Bash", toolUseId: "b1"), pid: 555)
+        XCTAssertEqual(eng.reconcile(now: now + 40).workloadLevel, .full, "command still running")
+        toolProcesses[555] = false   // Esc: Claude killed the command, no hook event
+        XCTAssertEqual(eng.reconcile(now: now + 41).workloadLevel, .none)
+        XCTAssertEqual(eng.reconcile(now: now + 41 + 121).intendedLevel, .none)
     }
 
     func testAssertionLossIsRecovered() {

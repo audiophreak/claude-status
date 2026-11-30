@@ -74,6 +74,11 @@ public struct PowerGuardConfig: Codable, Equatable, Sendable {
     public var unreportedBackgroundHoldSeconds: Double = 900
     /// Subagent hook events after the main turn ended count as background work for this long.
     public var subagentActivityWindowSeconds: Double = 120
+    /// Claude Code reports no event when Esc or Stop cancels a running tool. While only Bash
+    /// tools are in flight and no hook event arrived for this long, the turn is treated as
+    /// interrupted if the Claude process has no live descendant started during the turn
+    /// (the command's shell is gone).
+    public var interruptedToolSeconds: Double = 30
 
     public init() {}
 
@@ -81,6 +86,7 @@ public struct PowerGuardConfig: Codable, Equatable, Sendable {
         case schemaVersion, enabled, graceSeconds, reconcileSeconds, preventDisplaySleep, holdWhileWaiting
         case wakeupLeadSeconds, wakeupSystemHoldHorizonSeconds, wakeupOverdueToleranceSeconds
         case backgroundMaxReportAgeSeconds, unreportedBackgroundHoldSeconds, subagentActivityWindowSeconds
+        case interruptedToolSeconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -98,6 +104,7 @@ public struct PowerGuardConfig: Codable, Equatable, Sendable {
         backgroundMaxReportAgeSeconds = try c.decodeIfPresent(Double.self, forKey: .backgroundMaxReportAgeSeconds) ?? d.backgroundMaxReportAgeSeconds
         unreportedBackgroundHoldSeconds = try c.decodeIfPresent(Double.self, forKey: .unreportedBackgroundHoldSeconds) ?? d.unreportedBackgroundHoldSeconds
         subagentActivityWindowSeconds = try c.decodeIfPresent(Double.self, forKey: .subagentActivityWindowSeconds) ?? d.subagentActivityWindowSeconds
+        interruptedToolSeconds = try c.decodeIfPresent(Double.self, forKey: .interruptedToolSeconds) ?? d.interruptedToolSeconds
     }
 
     static func clamp(_ v: Double, _ lo: Double, _ hi: Double, _ def: Double) -> Double {
@@ -116,6 +123,7 @@ public struct PowerGuardConfig: Codable, Equatable, Sendable {
         c.backgroundMaxReportAgeSeconds = Self.clamp(backgroundMaxReportAgeSeconds, 0, 30 * 86400, d.backgroundMaxReportAgeSeconds)
         c.unreportedBackgroundHoldSeconds = Self.clamp(unreportedBackgroundHoldSeconds, 0, 6 * 3600, d.unreportedBackgroundHoldSeconds)
         c.subagentActivityWindowSeconds = Self.clamp(subagentActivityWindowSeconds, 0, 3600, d.subagentActivityWindowSeconds)
+        c.interruptedToolSeconds = Self.clamp(interruptedToolSeconds, 0, 3600, d.interruptedToolSeconds)
         return c
     }
 
@@ -128,6 +136,7 @@ public struct PowerGuardConfig: Codable, Equatable, Sendable {
         "enabled", "graceSeconds", "reconcileSeconds", "preventDisplaySleep", "holdWhileWaiting",
         "wakeupLeadSeconds", "wakeupSystemHoldHorizonSeconds", "wakeupOverdueToleranceSeconds",
         "backgroundMaxReportAgeSeconds", "unreportedBackgroundHoldSeconds", "subagentActivityWindowSeconds",
+        "interruptedToolSeconds",
     ]
 
     /// Apply `key = value` from the command line. Returns nil for an unknown key or bad value.
@@ -149,6 +158,7 @@ public struct PowerGuardConfig: Codable, Equatable, Sendable {
         case "backgroundMaxReportAgeSeconds": guard let s = secs() else { return nil }; c.backgroundMaxReportAgeSeconds = s
         case "unreportedBackgroundHoldSeconds": guard let s = secs() else { return nil }; c.unreportedBackgroundHoldSeconds = s
         case "subagentActivityWindowSeconds": guard let s = secs() else { return nil }; c.subagentActivityWindowSeconds = s
+        case "interruptedToolSeconds": guard let s = secs() else { return nil }; c.interruptedToolSeconds = s
         default: return nil
         }
         return c.clamped()

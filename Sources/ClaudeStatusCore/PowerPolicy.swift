@@ -88,7 +88,20 @@ public struct PowerDecision: Equatable, Sendable {
 /// * Unobserved processes, ended sessions, exited processes, interrupted or stale turns and
 ///   pure waiting hold nothing.
 public enum PowerPolicy {
-    public static func classify(_ e: EffectiveSession, now: Double, config: PowerGuardConfig) -> PowerWorkload? {
+    /// Whether a foreground turn should be checked for an unreported interrupt: only Bash
+    /// tools in flight and no hook event for `interruptedToolSeconds`.
+    public static func needsToolProcessCheck(_ e: EffectiveSession, config: PowerGuardConfig) -> Bool {
+        guard e.state == .working, e.activity == .foreground, !e.unobserved, e.record.pid != nil,
+              config.interruptedToolSeconds > 0, e.silence >= config.interruptedToolSeconds else { return false }
+        let r = e.record
+        guard !r.inFlightTools.isEmpty else { return false }
+        return r.inFlightTools.allSatisfy { r.inFlightToolNames?[$0] == "Bash" }
+    }
+
+    /// - Parameter toolProcessesAlive: for sessions where `needsToolProcessCheck` is true, whether
+    ///   the Claude process has a live descendant started during the turn (nil = not checked).
+    public static func classify(_ e: EffectiveSession, now: Double, config: PowerGuardConfig,
+                                toolProcessesAlive: Bool? = nil) -> PowerWorkload? {
         if e.unobserved || e.ended || e.processExited { return nil }
         let r = e.record
         let ref = "session:" + String(r.sessionId.prefix(8))
@@ -116,6 +129,11 @@ public enum PowerPolicy {
         case .working:
             switch e.activity {
             case .foreground, .none:
+                if toolProcessesAlive == false && needsToolProcessCheck(e, config: config) {
+                    // The Bash command's processes are gone and Claude reported nothing:
+                    // the tool was cancelled (Esc / Stop), which Claude Code does not report.
+                    return subagentWorkload
+                }
                 return w(.foreground, .full, units: bgCount, "foreground turn running")
             case .background:
                 if backgroundFresh() || subagentRecent {
@@ -165,11 +183,12 @@ public enum PowerPolicy {
     /// daemon restarts so the grace period survives them).
     public static func decide(sessions: [EffectiveSession], leases: [PowerLease], manualHold: ManualHold?,
                               config: PowerGuardConfig, now: Double,
-                              previousFullAt: Double?, previousSystemAt: Double?) -> PowerDecision {
+                              previousFullAt: Double?, previousSystemAt: Double?,
+                              toolProcessesAlive: [String: Bool] = [:]) -> PowerDecision {
         var workloads: [PowerWorkload] = []
         if config.enabled {
             for s in sessions {
-                guard var w = classify(s, now: now, config: config) else { continue }
+                guard var w = classify(s, now: now, config: config, toolProcessesAlive: toolProcessesAlive[s.record.sessionId]) else { continue }
                 if !config.preventDisplaySleep && w.level == .full { w.level = .system }
                 workloads.append(w)
             }

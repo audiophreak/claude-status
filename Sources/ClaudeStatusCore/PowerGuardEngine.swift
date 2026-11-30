@@ -15,6 +15,8 @@ public final class PowerGuardEngine {
     /// Process liveness with PID-reuse protection (PID + start time).
     var alive: (Int32, Double?) -> Bool
     var lastWake: () -> Double?
+    /// Whether the process has a live descendant started at or after the given time.
+    var hasDescendantSince: (Int32, Double) -> Bool
 
     public private(set) var state: PowerGuardState
     private var lastLoggedSignature = ""
@@ -23,7 +25,8 @@ public final class PowerGuardEngine {
     public init(paths: StatusPaths, backend: PowerAssertionBackend, now: Double = Date().timeIntervalSince1970,
                 daemonPid: Int32 = getpid(),
                 alive: @escaping (Int32, Double?) -> Bool = { ProcessInspector.isAlive(pid: $0, startTime: $1) },
-                lastWake: @escaping () -> Double? = { SystemClock.effectiveWake(observed: nil) }) {
+                lastWake: @escaping () -> Double? = { SystemClock.effectiveWake(observed: nil) },
+                hasDescendantSince: ((Int32, Double) -> Bool)? = nil) {
         self.paths = paths
         self.backend = backend
         self.control = PowerControl(paths: paths)
@@ -31,6 +34,9 @@ public final class PowerGuardEngine {
         self.log = DiagnosticsLog(url: paths.powerLog)
         self.alive = alive
         self.lastWake = lastWake
+        self.hasDescendantSince = hasDescendantSince ?? { pid, since in
+            ProcessInspector.descendants(of: pid).contains { $0.startTime >= since - 2 }
+        }
         let previous = PowerControl(paths: paths).loadState()
         let cfg = PowerControl(paths: paths).loadConfig().config
         state = PowerGuardState(version: ClaudeStatusVersion.current, daemonPid: daemonPid,
@@ -97,8 +103,17 @@ public final class PowerGuardEngine {
             hold = nil
         }
 
+        // Unreported interrupts: for silent turns with only Bash in flight, look for the
+        // command's processes (descendants of the Claude process started during the turn).
+        var toolAlive: [String: Bool] = [:]
+        for s in sessions where PowerPolicy.needsToolProcessCheck(s, config: cfg) {
+            guard let pid = s.record.pid else { continue }
+            toolAlive[s.record.sessionId] = hasDescendantSince(pid, s.record.turnStartedAt ?? s.record.lastEventAt)
+        }
+
         let d = PowerPolicy.decide(sessions: sessions, leases: leases, manualHold: hold, config: cfg, now: now,
-                                   previousFullAt: state.lastFullAt, previousSystemAt: state.lastSystemAt)
+                                   previousFullAt: state.lastFullAt, previousSystemAt: state.lastSystemAt,
+                                   toolProcessesAlive: toolAlive)
 
         // Apply and verify against what macOS reports; recover once if they disagree.
         problems += backend.apply(level: d.level, watchdogSeconds: cfg.assertionWatchdogSeconds)

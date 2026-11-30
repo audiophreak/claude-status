@@ -43,9 +43,18 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
   structured, backed-up edit, recorded for exact restoration. Only their own `caffeinate`
   processes are stopped, identified by their exact kernel-reported command line.
 - Tests: 40 unit tests (policy, engine, control store, migration, launch agent), a
-  44-check integration test with real assertions (`scripts/power-guard-test.sh`, also in
+  47-check integration test with real assertions (`scripts/power-guard-test.sh`, also in
   CI), installer and upgrade/rollback checks for the service, and live acceptance scripts
   (`power_guard_acceptance.py`, `idle_lock_monitor.sh`).
+
+### Fixed (found by the live acceptance run before release)
+- A background subagent's last tool events, arriving just before the parent's `Stop` with an
+  empty `background_tasks`, kept the session held for the full 2-minute activity window.
+  A later background report now supersedes earlier subagent activity.
+- Esc during a foreground Bash command fires no hook event, so the turn was held until the
+  60-minute Bash staleness limit. Now, when only Bash is in flight, the hook has been silent
+  for 30 s (`interruptedToolSeconds`) and no process started during the turn is alive under
+  the Claude process, the turn is treated as interrupted.
 
 ### Changed
 - `scripts/install.sh`, `uninstall.sh` and `rollback.sh` install, remove or reinstate the
