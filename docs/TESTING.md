@@ -4,7 +4,7 @@
 `~/.claude/settings.json` or the installed state; destructive and negative cases use unique
 temporary directories.
 
-## Unit tests (`swift test`, 201 tests)
+## Unit tests (`swift test`, 204 tests)
 
 | Suite | Covers |
 |---|---|
@@ -41,7 +41,7 @@ Run the real signed executables from `.build/dist`:
   with working count, restart recovery including events received while the app was down,
   missing-hook health, watcher re-arm after the state directory is replaced.
 
-## Installer round trip (`scripts/installer-roundtrip-test.sh`, 24 checks)
+## Installer round trip (`scripts/installer-roundtrip-test.sh`, 29 checks)
 
 Runs the real `install.sh`, a re-install (update) and `uninstall.sh` (with and without
 `--purge-backups`) against a temporary fake `HOME` whose settings already contain unrelated hooks.
@@ -52,7 +52,7 @@ hashes the real user's settings file before and after to prove it was not touche
 same code as the in-app buttons (helpers copied from the bundle, hooks registered and preserved,
 idempotent, removal byte-identical).
 
-## Upgrade and rollback (`scripts/upgrade-rollback-test.sh`, 25 checks)
+## Upgrade and rollback (`scripts/upgrade-rollback-test.sh`, 28 checks)
 
 Downloads the previous public release (checksum-verified), installs it in a fake `HOME` with
 its own `--setup-hooks`, records sessions with *its* hook, upgrades with this build's
@@ -110,11 +110,87 @@ still silent.
   Claude Status derives (`claude-status-ctl list --json`). It never approves a permission.
 * `python3 scripts/acceptance/soak.py` is the extended-duration test (31 minutes by default,
   app restart included; see below).
+* `python3 scripts/acceptance/power_guard_acceptance.py [--only a,b]` drives dedicated
+  interactive `claude` CLI sessions against the installed Power Guard (single, successive,
+  background, subagent, concurrent, kill, interrupt, desktop) and checks its workloads and
+  `pmset -g assertions`. It lowers the grace period to 20 s for the run and restores it.
+* `scripts/acceptance/idle_lock_monitor.sh SECONDS OUT.jsonl` records HID idle time, screen
+  lock and screen saver state and the assertion owners every 30 s, without generating input.
 * Desktop sessions are driven through dedicated, disposable Desktop Code sessions in a
   throwaway folder whose project settings pre-allow only a harmless test script;
   `scripts/acceptance/watch_session.py` records the labels Claude Status derives. A test-only
   probe hook in that folder recorded which events and fields Claude Code emits (names and
   structure only); the sanitized sequences are in `Tests/Fixtures/recorded/`.
+
+## Results — v1.2.0 (2026-11-30, macOS 27.2.1, Apple silicon; Claude Code CLI 2.1.326; Claude Desktop with bundled Claude Code 2.1.330)
+
+### Automated
+
+| Suite | Result |
+|---|---|
+| Unit tests (`swift test`) | **204 / 204** passed (43 in `PowerGuardTests`) |
+| Dashboard layout check | **passed** (the Power Guard section is included in the natural height) |
+| Integration / installer round trip / upgrade 1.1.1 → 1.2.0 → rollback | **65 / 65**, **29 / 29**, **28 / 28** |
+| Power Guard integration (`scripts/power-guard-test.sh`, real IOKit assertions, isolated) | **47 / 47** |
+| Performance (`scripts/perf.sh`) | idle CPU 0.033 %, 18 MB footprint, hook median 5.4 ms, event → indicator 76 ms, start-up 122 ms, bundle 6.8 MB; Power Guard daemon ≈ 10 MB RSS, ≈ 0.1 % CPU |
+
+### Live acceptance (`power_guard_acceptance.py`, installed 1.2.0, real `claude` CLI sessions)
+
+First run: **16 passed, 3 failed**. All three failures were real defects, fixed before release
+(see CHANGELOG):
+
+* **subagent**: after the background subagent reported and the parent stopped, the hold stayed
+  for the 2-minute subagent activity window. Subagent activity older than the last background
+  report no longer counts.
+* **concurrent** "first session finishing does not affect the second": a cascade of the
+  subagent defect (the first session's workload never ended).
+* **interrupt**: Esc during a foreground Bash tool fires **no hook event** in Claude Code 2.1.326,
+  so the session stayed "working" for more than 180 s. The guard now checks the session's
+  processes: when only Bash tools are in flight, nothing has been reported for
+  `interruptedToolSeconds` (30 s) and the Claude process has no child started during the turn,
+  the turn is treated as interrupted.
+
+Reruns of the failed and affected scenarios on the fixed build:
+
+* subagent, concurrent: **5 / 5 passed** (subagent workload removed once it reported and the parent stopped;
+  two sessions, two workloads, one display assertion; the first finishing left the second held).
+* kill, interrupt, desktop (with concurrent again): **8 / 8 passed**. Killed with `SIGKILL`
+  mid-turn, the session's workload was gone 15.6 s after the kill; that figure includes up to
+  15 s the script spends reaping the process, so it is an upper bound. Esc during a foreground
+  Bash tool: the workload ended 29 s after Esc, with no hook event. A Desktop session's
+  workloads were listed alongside the CLI ones (`background` and `foreground`, client `desktop`).
+* The first rerun stalled in the harness, not in Power Guard: after `SIGKILL` the `claude`
+  process stayed in the macOS "exiting" state for over an hour and the script waited for it
+  without a limit. The script now waits at most 15 s.
+
+Passing in the first run and unaffected by the fixes: single turn (workload, both assertions
+owned by the daemon, exactly one display assertion, removed on Stop), successive turns (grace
+covers the gap), background shell after Stop (held past the 20 s grace while the task ran,
+verified with `pmset`, removed when Claude finished).
+
+### Real system deployment (`scripts/power-guard-deploy.sh`)
+
+* `audit` and `preview` listed the four legacy keep-awake handlers, the running legacy
+  `caffeinate -diu -t 14400` processes and the user's own unrelated `caffeinate`, which was
+  left untouched throughout.
+* `apply` → `rollback` → `apply`: rollback restored the 1.1.1 app and helpers, removed the
+  launch agent and the Power Guard assertions, and restored the four legacy handlers exactly;
+  `settings.json` was otherwise identical. Re-apply removed them again only after the service
+  was verified running.
+* Upgrade in place to the fixed build: the running daemon noticed its replaced executable, logged
+  `stopped reason=executable-updated`, and launchd started the new version in the same second;
+  `pmset` showed the assertions owned by the new process.
+* A Desktop Code-tab session appeared as a `desktop` workload alongside CLI ones.
+
+### Screen lock end-to-end (`idle_lock_monitor.sh`, 75 minutes, no synthetic input)
+
+150 samples, 14:18–15:33, with Claude work running throughout. The Power Guard held
+`PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` in every sample, and the screen
+saver and lock never started. **This does not demonstrate lock prevention**: the longest
+stretch without keyboard or mouse input was 1776 s, shorter than this Mac's 60-minute screen
+saver delay, and an unrelated `caffeinate -di` started by the user held display sleep the
+whole time. A valid run needs more than 60 minutes without input and no other display
+assertion.
 
 ## Results — v1.1.1 (2026-11-28, macOS 27.2, Apple silicon, one built-in display 1728 × 1117 pt)
 

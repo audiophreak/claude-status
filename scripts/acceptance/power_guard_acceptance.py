@@ -211,9 +211,13 @@ try:
             s2.prompt("Write a 600-word story about a lighthouse keeper. Do not use any tools.")
             okw, _ = s2.wait_workload(lambda w: w is not None, 30)
             os.kill(s2.pid, signal.SIGKILL)
-            try: os.waitpid(s2.pid, 0)
-            except ChildProcessError: pass
             t0 = time.time()
+            reap_by = t0 + 15   # never block: macOS can leave a killed process exiting for a long time
+            while time.time() < reap_by:
+                try:
+                    if os.waitpid(s2.pid, os.WNOHANG)[0]: break
+                except ChildProcessError: break
+                time.sleep(0.2)
             ok, w = s2.wait_workload(lambda w: w is None, 30)
             check("kill", "Claude process killed mid-turn -> workload removed (PID + start time liveness)", okw and ok,
                   "%.1fs" % (time.time() - t0))

@@ -42,7 +42,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
   delay). They are removed only after the Power Guard is verified running. The removal is a
   structured, backed-up edit, recorded for exact restoration. Only their own `caffeinate`
   processes are stopped, identified by their exact kernel-reported command line.
-- Tests: 40 unit tests (policy, engine, control store, migration, launch agent), a
+- Tests: 43 unit tests (policy, engine, control store, migration, launch agent), a
   47-check integration test with real assertions (`scripts/power-guard-test.sh`, also in
   CI), installer and upgrade/rollback checks for the service, and live acceptance scripts
   (`power_guard_acceptance.py`, `idle_lock_monitor.sh`).
