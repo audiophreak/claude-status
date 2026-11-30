@@ -8,7 +8,15 @@ import Foundation
 /// Files are written as new files (read source bytes, write temp file, fsync, rename), never
 /// via an in-place overwrite, so a hook running concurrently always sees a complete binary.
 public enum HelperInstaller {
+    /// Helpers every bundle ships.
     public static let helperNames = ["claude-status-hook", "claude-status-ctl"]
+    /// Helpers installed when the source has them (bundles before 1.2.0 did not ship the
+    /// Power Guard).
+    public static let optionalHelperNames = ["claude-power-guard"]
+
+    static func names(in source: URL) -> [String] {
+        helperNames + optionalHelperNames.filter { FileManager.default.fileExists(atPath: source.appendingPathComponent($0).path) }
+    }
     public static let maxHelperBytes = 64 * 1024 * 1024
 
     public enum Outcome: Equatable, Sendable {
@@ -38,7 +46,7 @@ public enum HelperInstaller {
 
     /// True when every installed helper exists and is byte-identical to the source.
     public static func isUpToDate(from source: URL, paths: StatusPaths) -> Bool {
-        helperNames.allSatisfy { name in
+        names(in: source).allSatisfy { name in
             guard let a = try? read(source.appendingPathComponent(name)),
                   let b = try? read(paths.binDir.appendingPathComponent(name)) else { return false }
             return a == b
@@ -55,7 +63,7 @@ public enum HelperInstaller {
             } catch { throw InstallError.writeFailed("\(dir.path): \(error)") }
         }
         var written: [String] = []
-        for name in helperNames {
+        for name in names(in: source) {
             let src = source.appendingPathComponent(name)
             let data = try read(src)
             do {

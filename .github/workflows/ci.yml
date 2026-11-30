@@ -46,6 +46,9 @@ jobs:
       - name: Hook, settings-preservation and app integration tests
         run: scripts/integration-test.sh
 
+      - name: Power Guard integration test (real IOKit assertions, isolated state)
+        run: scripts/power-guard-test.sh
+
       - name: Installer / update / uninstall round trip (isolated HOME)
         run: scripts/installer-roundtrip-test.sh
 

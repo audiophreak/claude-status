@@ -14,6 +14,8 @@ swift build --product ClaudeStatus >/dev/null
 tail -1 "$REPO_ROOT/.build/layout-check.log"
 info "integration tests"
 "$REPO_ROOT/scripts/integration-test.sh"
+info "power guard integration test (real assertions, isolated state)"
+"$REPO_ROOT/scripts/power-guard-test.sh"
 info "installer round-trip test (isolated HOME)"
 "$REPO_ROOT/scripts/installer-roundtrip-test.sh"
 if [[ "${CLAUDE_STATUS_SKIP_UPGRADE_TEST:-0}" != "1" ]]; then

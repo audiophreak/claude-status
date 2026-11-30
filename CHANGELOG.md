@@ -4,7 +4,56 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-11-30
+
+### Added
+- **Claude Power Guard.** Keeps the Mac and its display from idle-sleeping while local Claude
+  Code work runs, and restores normal idle behaviour 120 seconds after it ends.
+  - A persistent per-user launchd agent (`claude-power-guard daemon`) that runs without the
+    menu bar app or Claude, starts at login, restarts if it exits and restarts itself when its
+    helper is upgraded.
+  - Driven by the existing session store and the same evaluation as the dashboard, so there is
+    no second tracker. Holds for foreground turns, reported background tasks after `Stop`
+    (shell, subagent, monitor, workflow, teammate), subagent activity, imminent one-shot
+    wakeups (later ones: system sleep only), leases and a manual hold. Missing
+    `background_tasks` metadata holds for a bounded time; an explicitly empty registry
+    holds nothing.
+  - Direct IOKit assertions (`PreventUserIdleDisplaySleep` and
+    `PreventUserIdleSystemSleep`, named "Claude Power Guard"). A single owner, released
+    automatically if the process dies, with a renewable watchdog timeout if it hangs. Each
+    pass reads them back from macOS and re-creates lost ones. No `caffeinate`; no other
+    process is ever signalled.
+  - Reconciliation every 10 s and on every session or control-file change: idempotent, and
+    robust to duplicate, missing and out-of-order hook events. Liveness by PID and start time.
+    A configurable grace period that survives daemon restarts.
+  - `claude-power-guard status | verify | hold | release | enable | disable | config | lease | run`.
+  - Menu bar panel: Power Guard state, macOS-verified vs intended assertions, active
+    sessions, background workloads, grace countdown, last check, **Keep Awake** (1 h, 4 h,
+    until released), **Pause / Resume Automatic** and **Diagnostics…**. Preferences: on/off,
+    display on/off, grace period, service install/repair.
+  - `claude-status-ctl install-power-guard | uninstall-power-guard | power-guard-status |
+    audit-keepawake | migrate-keepawake | restore-keepawake`.
+  - `scripts/power-guard-deploy.sh audit | preview | apply | rollback`, with snapshots of
+    the app, helpers and launch agent.
+- Migration from the hand-installed keep-awake hooks (`caffeinate -diu -t 14400` started on
+  `UserPromptSubmit` and killed on `Stop`). They released the display whenever a foreground
+  turn ended, even with background work still running (144 such turns on the affected Mac,
+  23 followed by more than an hour without a hold, longer than the 60-minute screen-saver
+  delay). They are removed only after the Power Guard is verified running. The removal is a
+  structured, backed-up edit, recorded for exact restoration. Only their own `caffeinate`
+  processes are stopped, identified by their exact kernel-reported command line.
+- Tests: 40 unit tests (policy, engine, control store, migration, launch agent), a
+  44-check integration test with real assertions (`scripts/power-guard-test.sh`, also in
+  CI), installer and upgrade/rollback checks for the service, and live acceptance scripts
+  (`power_guard_acceptance.py`, `idle_lock_monitor.sh`).
+
 ### Changed
+- `scripts/install.sh`, `uninstall.sh` and `rollback.sh` install, remove or reinstate the
+  Power Guard. The upgrade/rollback test now starts from 1.1.1.
+- The dashboard layout check decides "fits" by natural height, so it stays correct with the
+  taller panel.
+
+### Changed (unreleased work carried into 1.2.0)
 - **Panel closing investigated: not caused by session changes.** The menu bar panel closes
   when SwiftUI dismisses it: a click outside it, Escape, a Space change, display sleep or
   screen lock. On macOS 27.2, 101 menu bar label changes (329 status item relayouts) and

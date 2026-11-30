@@ -138,6 +138,12 @@ public struct HookConfigurator {
 
     /// Remove every Claude Status handler; drop groups that become empty because of it.
     public static func strip(_ root: JSONValue) -> (JSONValue, removed: Int, events: [String]) {
+        stripHandlers(root, matching: isOurs)
+    }
+
+    /// Remove every handler matching `predicate`; drop groups (and event keys, and an empty
+    /// `hooks` object) that become empty because of it. Everything else keeps its order.
+    public static func stripHandlers(_ root: JSONValue, matching predicate: (JSONValue) -> Bool) -> (JSONValue, removed: Int, events: [String]) {
         guard case .object(var top) = root, let hIdx = top.lastIndex(where: { $0.0 == "hooks" }),
               case .object(var events) = top[hIdx].1 else { return (root, 0, []) }
         var removed = 0
@@ -149,7 +155,7 @@ public struct HookConfigurator {
             for g in groups {
                 guard case .object(var gm) = g, let hi = gm.lastIndex(where: { $0.0 == "hooks" }),
                       case .array(let handlers) = gm[hi].1 else { newGroups.append(g); continue }
-                let kept = handlers.filter { !isOurs($0) }
+                let kept = handlers.filter { !predicate($0) }
                 if kept.count == handlers.count { newGroups.append(g); continue }
                 removed += handlers.count - kept.count
                 changed = true

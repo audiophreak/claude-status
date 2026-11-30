@@ -46,6 +46,12 @@ through the same view and sizing code as the menu bar panel. The real panel is c
 - **Nothing hidden.** Claude Code sessions that are running but have not sent an event yet
   (for example, started before installation and idle since) are listed as *Unknown — Not
   observed*, and health shows coverage ("3 of 4 running sessions observed").
+- **Power Guard: keeps the Mac awake while Claude works.** A small launchd service holds
+  native macOS power assertions (display and system idle sleep) while any local session has
+  a turn, background commands, subagents or an imminent wakeup running, and releases them
+  120 seconds after all of it ends. Assertions are verified with macOS, not just intended;
+  manual **Keep Awake** and leases for detached jobs are included. See
+  [docs/POWER_GUARD.md](docs/POWER_GUARD.md).
 - **Optional notifications** for completion, approval requests and errors. All are off by default.
 - **Native and light:** Swift/SwiftUI, Apple silicon, about 3 MB, idle CPU well under 0.1 %,
   about 20 MB of memory, hook ≈2 ms. No Electron, Node, Docker, network access, telemetry or
@@ -162,9 +168,10 @@ scheduled wakeups come from the documented `background_tasks` and `session_crons
 `Stop` and `SubagentStop`. Which parts of the model rely on documented fields and which on
 behaviour observed live is listed in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#session-state-model).
 To list sessions that have not sent an event yet, the app also looks for running `claude`
-processes (path, start time and working directory only, via libproc). There is no daemon, no
-socket and no reading of Claude's files or transcripts. Hooks keep working when the app isn't running, and the app
-catches up when it starts. Design details, state diagram and edge cases:
+processes (path, start time and working directory only, via libproc). There is no socket and
+no reading of Claude's files or transcripts. Hooks keep working when the app isn't running, and the app
+catches up when it starts. The optional Power Guard service (`claude-power-guard`, a per-user
+launchd agent) reads the same session records to decide when to hold power assertions. Design details, state diagram and edge cases:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## What setup changes
@@ -193,6 +200,34 @@ CTL="$HOME/Library/Application Support/ClaudeStatus/bin/claude-status-ctl"
 "$CTL" verify-preserved --backup "$(ls "$HOME/Library/Application Support/ClaudeStatus/backups/"*.install.*.bak | head -1)"
 ```
 
+## Power Guard (keep the Mac awake while Claude works)
+
+Claude Desktop's own keep-awake prevents only *system* sleep, so the display still sleeps
+and the screen locks during long work, which breaks GUI and browser testing. The Power Guard
+holds `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep`, named
+**Claude Power Guard** in `pmset -g assertions`, while:
+
+- a foreground turn runs (Desktop or CLI, any number of sessions);
+- Claude Code reports background tasks still running after the turn ended (shell commands,
+  subagents, monitors, workflows, teammates), until a later turn reports them finished;
+- a one-shot wakeup is due within 10 minutes (further out: system sleep only);
+- a lease registered with `claude-power-guard run -- COMMAND` or `lease acquire` is active
+  (for detached jobs Claude Code does not report);
+- you set **Keep Awake** in the menu bar panel.
+
+It lets go 120 seconds after the last of these ends. Interrupted, stale, ended and exited
+sessions never hold. The panel shows the state, whether macOS confirms the assertions, active
+sessions and background work, the grace countdown, the last check, and diagnostics.
+
+`scripts/install.sh` installs it (`--no-power-guard` to skip); the app's **Install Power
+Guard…** button does the same for a downloaded app. It runs without root as
+`~/Library/LaunchAgents/io.github.audiophreak.ClaudeStatus.PowerGuard.plist` and survives
+app quits and restarts. **While it holds, the screen saver and idle lock do not start: an
+unattended Mac stays unlocked.** Lock it yourself when you step away. Manual locking, closing
+the lid and Sleep always work. Turn off *Also keep the display awake* in Preferences to keep
+only the Mac awake. Details, configuration, leases, recovery and limitations:
+[docs/POWER_GUARD.md](docs/POWER_GUARD.md).
+
 ## Privacy and security
 
 - Stored per session: session ID, timestamps, state, working directory and project or worktree
@@ -202,6 +237,9 @@ CTL="$HOME/Library/Application Support/ClaudeStatus/bin/claude-status-ctl"
 - **Never stored:** prompts, responses, tool input or output, commands, task descriptions,
   scheduled prompts, transcript paths, session titles or error messages.
 - All state is local (`~/Library/Application Support/ClaudeStatus`, user-only permissions).
+- The Power Guard stores only its configuration, a manual hold, lease labels and PIDs, and
+  its published state (workload kinds, 8-character session id prefixes and counts). Its log
+  records transitions and counts only.
 - No network code, telemetry or listening ports. No Accessibility, Screen Recording or Full Disk
   Access permissions, no administrator rights, no private APIs and no modification of Claude Desktop.
 - Hook input is treated as untrusted: size-bounded, strictly validated, never executed.
@@ -223,6 +261,9 @@ Details and threat model: [SECURITY.md](SECURITY.md). Report vulnerabilities pri
   quit, replace the app with the older one, open it, and click **Set Up Claude Code Hooks…**.
 - **Downloaded app, uninstall:** Preferences › **Remove Hooks…**, turn off *Launch at login*,
   quit, and move the app to the Trash.
+- **Source build with the Power Guard, deploy / roll back with snapshots:**
+  `scripts/power-guard-deploy.sh audit | preview | apply | rollback` (see
+  [docs/POWER_GUARD.md](docs/POWER_GUARD.md#installation-upgrade-rollback-uninstall)).
 - **Source build, uninstall:** `scripts/uninstall.sh`. Add `--purge-state` to also delete
   history and logs, or `--purge-backups` to delete those and the settings backups too.
 
@@ -244,6 +285,8 @@ changes made after installation. Old backups are never restored over a newer fil
 | *Unknown — background work not reported* | The `Stop` event had no `background_tasks` field (older Claude Code, or an unusually large payload). Claude Status will not claim Complete; the next turn updates it. |
 | *Unknown — process exited* | The Claude process ended without a normal exit (crash or kill). Use **Clear Finished**. |
 | *Claude settings could not be parsed* | `settings.json` isn't valid JSON. Claude Status won't edit it until it is fixed. |
+| Panel: *Power Guard not running* or *Not verified* | `"$HOME/Library/Application Support/ClaudeStatus/bin/claude-power-guard" status`; **Preferences › Power Guard › Repair Service…** |
+| Mac stays awake although nothing seems to run | `claude-power-guard status` lists every workload; `release` ends a manual hold, `disable` stops automatic holds |
 | Custom `CLAUDE_CONFIG_DIR` | The menu bar app checks `~/.claude/settings.json` unless it was launched with that variable. Use `claude-status-ctl install-hooks --settings "$CLAUDE_CONFIG_DIR/settings.json"`. |
 
 Diagnostics (`CTL="$HOME/Library/Application Support/ClaudeStatus/bin/claude-status-ctl"`):
@@ -290,10 +333,12 @@ confidence or *last reported*, never as a fabricated state.
 ```bash
 swift build && swift test        # unit tests
 scripts/test.sh                  # unit + integration + installer round-trip tests (fixtures only)
+scripts/power-guard-test.sh      # Power Guard daemon + real IOKit assertions (isolated state)
 scripts/upgrade-rollback-test.sh # previous release -> this build -> rollback (isolated HOME)
 scripts/perf.sh                  # performance measurements (isolated instance)
 python3 scripts/acceptance/cli_acceptance.py   # real CLI acceptance test (uses your Claude plan)
 python3 scripts/acceptance/soak.py --out soak.jsonl   # 31-minute monitoring soak test
+python3 scripts/acceptance/power_guard_acceptance.py # installed Power Guard with real CLI sessions
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/TESTING.md](docs/TESTING.md) and

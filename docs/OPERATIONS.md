@@ -106,6 +106,13 @@ structurally. Changes you make after installation are reported as differences, b
 | `…/ClaudeStatus/backups/` | `settings.json.<time>.<install\|uninstall>.<pid>.bak` | 0600 / 0700 dir |
 | `…/ClaudeStatus/install-manifest.json` | Version, events, hook command, settings hash after install | 0600 |
 | `~/Library/Preferences/io.github.audiophreak.ClaudeStatus.plist` | App preferences | |
+| `…/ClaudeStatus/bin/claude-power-guard` | Power Guard service and control commands | 0755 in 0700 dir |
+| `~/Library/LaunchAgents/io.github.audiophreak.ClaudeStatus.PowerGuard.plist` | launchd agent (`RunAtLoad`, `KeepAlive`, GUI session) | 0644 |
+| `…/ClaudeStatus/power/config.json`, `manual-hold.json`, `leases/*.json` | Power Guard configuration and control files | 0600 / 0700 dirs |
+| `…/ClaudeStatus/power/status/state.json` | Published Power Guard state (levels, counts, workload kinds, 8-char session id prefixes) | 0600 |
+| `…/ClaudeStatus/power/migrations/` | Verbatim record of removed legacy keep-awake hooks (for `restore-keepawake`) | 0600 |
+| `…/ClaudeStatus/logs/power-guard.log` (+ `.1`) | Transitions and counts only; rotates at 256 KB | 0600 |
+| `…/ClaudeStatus/backups/deployments/<time>/` | Snapshots taken by `scripts/power-guard-deploy.sh apply` | 0700 |
 
 `CLAUDE_STATUS_DISABLE=1` in a hook's environment makes it a no-op (emergency switch).
 
@@ -141,4 +148,5 @@ attaching it to an issue. No verbose logging is ever enabled by default.
 | Session stays Waiting after declining with Esc | No event follows an Esc decline; the next prompt corrects it. |
 | Session shows Unknown "process exited" | The Claude process ended without `SessionEnd` (crash/kill). Use Clear Finished. |
 | Login item "requires approval" | System Settings › General › Login Items, or Preferences › Open. |
+| Power Guard not running / not verified / Mac stays awake | `claude-power-guard status`; see [POWER_GUARD.md › Recovery](POWER_GUARD.md#recovery) |
 | Hook appears slow | `tail ~/Library/Application\ Support/ClaudeStatus/logs/hook.log` shows per-event microseconds. |

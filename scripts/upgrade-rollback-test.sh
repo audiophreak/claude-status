@@ -9,13 +9,13 @@
 # (or pass --previous-zip PATH --previous-sha256 HEX). The real user's settings are hashed
 # before and after to prove they were not touched.
 #
-# usage: scripts/upgrade-rollback-test.sh [--previous-tag v1.1.0] [--previous-zip PATH --previous-sha256 HEX]
+# usage: scripts/upgrade-rollback-test.sh [--previous-tag v1.1.1] [--previous-zip PATH --previous-sha256 HEX]
 source "$(dirname "$0")/lib.sh"
 set +e
 cd "$REPO_ROOT" || exit 1
 [[ -d "$APP_BUNDLE" ]] || "$REPO_ROOT/scripts/build.sh" >/dev/null
 
-PREV_TAG="v1.1.0" PREV_ZIP="" PREV_SHA=""
+PREV_TAG="v1.1.1" PREV_ZIP="" PREV_SHA=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --previous-tag) PREV_TAG="$2"; shift 2 ;;
@@ -93,6 +93,8 @@ check "mid-turn session still Working after upgrade" bash -c "grep '^up-fg' <<< 
 hook '{"session_id":"up-fg","hook_event_name":"PermissionRequest","cwd":"/tmp","tool_name":"Bash"}'
 check "upgraded hook ingests new events" bash -c "\"$F_ROOT/bin/claude-status-ctl\" list --home \"$F_ROOT\" | grep '^up-fg' | grep -q Waiting"
 check "upgraded selftest passes" F_CTL selftest
+F_PLIST="$FAKE/Library/LaunchAgents/io.github.audiophreak.ClaudeStatus.PowerGuard.plist"
+check "upgrade installs the Power Guard helper and launch agent (isolated HOME)" test -x "$F_ROOT/bin/claude-power-guard" -a -f "$F_PLIST"
 
 echo "Rollback to $PREV_VERSION (scripts/rollback.sh)"
 run "$REPO_ROOT/scripts/rollback.sh" "$PREV_ZIP" --sha256 "$PREV_SHA" --no-launch > "$FAKE/rollback.log" 2>&1
@@ -103,12 +105,16 @@ check "rollback leaves settings byte-identical" test "$(sha "$FAKE/.claude/setti
 list="$(F_CTL list)"
 check "records written by $VERSION readable by $PREV_VERSION" bash -c "! grep -q unreadable <<< \"$list\" && grep -q '^up-bg' <<< \"$list\" && grep -q '^up-fg' <<< \"$list\""
 check "previous version shows the waiting session" bash -c "grep '^up-fg' <<< \"$list\" | grep -q Waiting"
+if [[ ! -x "$PREV_APP/Contents/Helpers/claude-power-guard" ]]; then
+  check "rollback to a build without the Power Guard removes its agent and helper" test ! -e "$F_PLIST" -a ! -e "$F_ROOT/bin/claude-power-guard"
+fi
 check "upgraded build moved to (fake) Trash, not deleted" bash -c "ls '$FAKE/.Trash' | grep -q 'Claude Status'"
 
 echo "Upgrade again"
 run "$REPO_ROOT/scripts/install.sh" --skip-build --no-launch --no-login-item > "$FAKE/upgrade2.log" 2>&1
 check "re-upgrade exits 0 and hooks healthy" F_CTL verify-hooks
 check "settings still byte-identical" test "$(sha "$FAKE/.claude/settings.json")" = "$settings_after_prev"
+check "re-upgrade reinstalls the Power Guard" test -x "$F_ROOT/bin/claude-power-guard" -a -f "$F_PLIST"
 
 echo "Isolation"
 check "real user settings untouched" test "$(sha "$REAL_SETTINGS")" = "$real_before"

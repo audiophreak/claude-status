@@ -24,6 +24,7 @@ C="$STAGE/$APP_NAME.app/Contents"
 cp "$BIN/ClaudeStatus" "$C/MacOS/ClaudeStatus"
 cp "$BIN/claude-status-hook" "$C/Helpers/claude-status-hook"
 cp "$BIN/claude-status-ctl" "$C/Helpers/claude-status-ctl"
+cp "$BIN/claude-power-guard" "$C/Helpers/claude-power-guard"
 BUILD_NUMBER="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 cat > "$C/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -54,7 +55,7 @@ plutil -lint "$C/Info.plist" >/dev/null
 IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')"
 SIGN="${IDENTITY:--}"
 info "codesign (${IDENTITY:-ad-hoc})"
-for f in "$C/Helpers/claude-status-hook" "$C/Helpers/claude-status-ctl"; do
+for f in "$C/Helpers/claude-status-hook" "$C/Helpers/claude-status-ctl" "$C/Helpers/claude-power-guard"; do
   codesign --force --options runtime --timestamp=none --sign "$SIGN" --identifier "$BUNDLE_ID.$(basename "$f")" "$f"
 done
 codesign --force --options runtime --timestamp=none --sign "$SIGN" "$STAGE/$APP_NAME.app"
