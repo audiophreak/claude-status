@@ -303,3 +303,10 @@ Other paths:
 - **A wakeup more than 10 minutes away** holds only system sleep, so the display may
   already be locked when it fires. Lower `wakeupLeadSeconds`, or use a manual hold, if a
   wakeup must find the screen unlocked.
+- **Screen-lock prevention is not conclusively attributed.** Real tests show the assertions
+  held and the screen unlocked for 1 h 54 min without input during Claude work, and the
+  screen locking 28 minutes after release. During that run, macOS's own lid-open "user is
+  active" assertion also covered the held phase. The lock did not follow the screen-saver
+  timer. Lock behaviour can therefore also depend on macOS's own inactivity handling
+  (display-sleep setting, lid and input activity). The conclusive extended test was waived for
+  1.2.0; see `docs/TESTING.md`.

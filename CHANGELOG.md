@@ -47,6 +47,14 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
   CI), installer and upgrade/rollback checks for the service, and live acceptance scripts
   (`power_guard_acceptance.py`, `idle_lock_monitor.sh`).
 
+### Validation
+- Release validated by unit, integration, installer, upgrade/rollback and Power Guard
+  integration tests, live CLI and Desktop acceptance, and unattended screen-lock runs (see
+  `docs/TESTING.md`). Without input, the screen stayed unlocked for 1 h 54 min while held,
+  and locked 28 minutes after release. That result is **not conclusive**, because a macOS
+  "user is active" assertion overlapped the held phase. The extended test that would settle it
+  was **waived by the owner**, who accepted that residual uncertainty.
+
 ### Fixed (found by the live acceptance run before release)
 - A background subagent's last tool events, arriving just before the parent's `Stop` with an
   empty `background_tasks`, kept the session held for the full 2-minute activity window.
