@@ -215,6 +215,13 @@ whole held phase, so this run cannot separate Power Guard's effect from it. The 
 also did not follow the 60-minute screen saver timer. A conclusive run holds for longer than
 3 hours after the last input or lid opening, then releases.
 
+**Owner decision (2026-11-30).** The owner explicitly waived that extended run (about 5 hours
+unattended). Release was approved on the functional, regression, live acceptance and
+unattended evidence above. The owner accepted the residual uncertainty: on this Mac's current
+macOS inactivity configuration, the screen not locking during work cannot be attributed
+conclusively to the Power Guard. **The screen-lock end-to-end test is recorded as waived, not
+as passed**, and does not block the release.
+
 ## Results — v1.1.1 (2026-11-28, macOS 27.2, Apple silicon, one built-in display 1728 × 1117 pt)
 
 ### Automated
