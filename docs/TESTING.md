@@ -115,7 +115,10 @@ still silent.
   background, subagent, concurrent, kill, interrupt, desktop) and checks its workloads and
   `pmset -g assertions`. It lowers the grace period to 20 s for the run and restores it.
 * `scripts/acceptance/idle_lock_monitor.sh SECONDS OUT.jsonl` records HID idle time, screen
-  lock and screen saver state and the assertion owners every 30 s, without generating input.
+  lock and screen saver state, display sleep, lid, power source, system sleeps, the assertion
+  owners and Power Guard's workloads every 30 s, without generating input.
+  `python3 scripts/acceptance/analyze_idle_lock.py OUT.jsonl` splits a run into held and
+  released phases.
 * Desktop sessions are driven through dedicated, disposable Desktop Code sessions in a
   throwaway folder whose project settings pre-allow only a harmless test script;
   `scripts/acceptance/watch_session.py` records the labels Claude Status derives. A test-only
@@ -182,15 +185,35 @@ verified with `pmset`, removed when Claude finished).
   `pmset` showed the assertions owned by the new process.
 * A Desktop Code-tab session appeared as a `desktop` workload alongside CLI ones.
 
-### Screen lock end-to-end (`idle_lock_monitor.sh`, 75 minutes, no synthetic input)
+### Screen lock end-to-end (`idle_lock_monitor.sh`, no synthetic input)
 
-150 samples, 14:18–15:33, with Claude work running throughout. The Power Guard held
-`PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` in every sample, and the screen
-saver and lock never started. **This does not demonstrate lock prevention**: the longest
-stretch without keyboard or mouse input was 1776 s, shorter than this Mac's 60-minute screen
-saver delay, and an unrelated `caffeinate -di` started by the user held display sleep the
-whole time. A valid run needs more than 60 minutes without input and no other display
-assertion.
+Lock and screen-saver state come from the session (`CGSSessionScreenIsLocked`,
+`ScreenSaverEngine`), not from assertion output. Analysed with `analyze_idle_lock.py`. This Mac:
+screen saver after 3600 s, password 5 s after it, display sleep on AC after 180 minutes.
+
+* **Run 1 (14:18–15:33): inconclusive.** Assertions were held throughout, but the longest
+  stretch without input was 1776 s, and an unrelated `caffeinate -di` held display sleep.
+* **Run 2 (15:42–17:15): invalid.** The Mac was unplugged and its lid closed. It slept (lid
+  close sleeps regardless of assertions) and locked normally. Power Guard kept the same
+  background workload through 5 sleep/wake cycles and held again after each wake.
+* **Run 3, held (17:16–19:10)**, on AC with the lid open and no other display assertion. A
+  90-minute Claude background task kept running after the session's turn ended, which is the
+  case the old hooks released. There was no input for up to 6832 s, the Mac never slept, and
+  the screen never locked. The screen saver never ran.
+* **Run 3, scheduled wakeup.** The session's next scheduled check (a Claude cron 18 minutes
+  away) gave a system-only hold from 18:49 (display assertion released) and a full hold
+  again from 18:57, 10 minutes before it fired, as designed (`wakeupLeadSeconds` 600).
+* **Run 3, released (19:10–20:33).** Display assertion released at 19:10:18, with no other
+  display assertion. **The screen locked at 19:37:58**, 27.7 minutes after the release and
+  2 h 21 min after the last input. The screen saver process never ran.
+
+**What this shows and what it doesn't.** Without input, the screen stayed unlocked for
+1 h 54 min while Power Guard held, and locked 28 minutes after it released. 21 s before the
+lock, powerd's own lid-open "user is active" assertion reached its 3-hour limit (the lid was
+opened at 16:38, and this Mac's display-sleep setting is 180 minutes). That assertion covered the
+whole held phase, so this run cannot separate Power Guard's effect from it. The lock
+also did not follow the 60-minute screen saver timer. A conclusive run holds for longer than
+3 hours after the last input or lid opening, then releases.
 
 ## Results — v1.1.1 (2026-11-28, macOS 27.2, Apple silicon, one built-in display 1728 × 1117 pt)
 
